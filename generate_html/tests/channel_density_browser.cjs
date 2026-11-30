@@ -1,12 +1,12 @@
 // Display-only fixtures exercise the real channel component and all history cells.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const project=path.resolve(__dirname,'../../..'),root=path.resolve(__dirname,'..');
-const {chromium}=require(path.join(project,'.test_runtime/node_modules/playwright'));
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test_runtime/node_modules/playwright'));
 const htmlIndex=process.argv.indexOf('--html'),html=htmlIndex<0?'':fs.readFileSync(process.argv[htmlIndex+1],'utf8');
 const script=html||fs.readFileSync(path.join(root,'templates/dashboard.js'),'utf8');
 const css=html?html.match(/<style>([\s\S]*?)<\/style>/)[1]:fs.readFileSync(path.join(root,'templates/dashboard.css'),'utf8');
 const oldCss=process.env.CHANNEL_DENSITY_BASELINE_CSS?fs.readFileSync(process.env.CHANNEL_DENSITY_BASELINE_CSS,'utf8'):null;
-const formatter=script.slice(script.indexOf('  const displayText ='),script.indexOf('  const colors ='));
+const formatter=script.slice(script.indexOf('  const displayText ='),script.indexOf('  const moduleIcons'));
 const component=script.slice(script.indexOf('  const channelPanelData='),script.indexOf('  function renderStackedTrend('));
 const artifacts=process.env.AUDIT_ARTIFACT_DIR||path.join(project,'.test_runtime/channel_density_20261021');
 fs.mkdirSync(artifacts,{recursive:true});

@@ -2,11 +2,11 @@
 // Pass --html <generated.html> to verify the code embedded in a rebuilt report.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const project=path.resolve(__dirname,'../../..'),root=path.resolve(__dirname,'..');
-const {chromium}=require(path.join(project,'.test_runtime/node_modules/playwright'));
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test_runtime/node_modules/playwright'));
 const htmlIndex=process.argv.indexOf('--html'),html=htmlIndex<0?'':fs.readFileSync(process.argv[htmlIndex+1],'utf8');
 const script=html||fs.readFileSync(path.join(root,'templates/dashboard.js'),'utf8');
 const css=html?html.match(/<style>([\s\S]*?)<\/style>/)[1]:fs.readFileSync(path.join(root,'templates/dashboard.css'),'utf8');
-const formatter=script.slice(script.indexOf('  const displayText ='),script.indexOf('  const colors ='));
+const formatter=script.slice(script.indexOf('  const displayText ='),script.indexOf('  const moduleIcons'));
 const component=script.slice(script.indexOf('  const channelPanelData='),script.indexOf('  function renderStackedTrend('));
 assert(formatter&&component,'Real channel template must be available');
 const artifacts=process.env.AUDIT_ARTIFACT_DIR||path.join(project,'.test_runtime/channel_capacity_axis_20261020');
@@ -67,9 +67,10 @@ function fixture(mode='normal',grain='week',end=39){
   await render(fixture());
   const palette=['rgb(255, 242, 204)','rgb(226, 240, 217)'];
   for(const [index,name] of channels.entries()){
-   const swatch=palette[index];
+   const lineSwatch=['rgb(71, 120, 245)','rgb(54, 174, 120)'][index];
    const color=async(selector,property)=>page.locator(selector).first().evaluate((el,prop)=>getComputedStyle(el)[prop],property);
    for(const metric of ['sales','stores','capacity']){
+    const swatch=metric==='sales'?palette[index]:lineSwatch;
     const panel=`[data-channel-metric="${metric}"]`;
     check(await color(panel+` tr[data-channel="${name}"] i`,'backgroundColor')===swatch,metric+' table key matches palette');
     check(await color(panel+` .channel-legend>span:nth-child(${index+1}) i`,'backgroundColor')===swatch,metric+' legend matches palette');

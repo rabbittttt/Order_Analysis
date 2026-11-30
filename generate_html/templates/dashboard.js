@@ -81,7 +81,41 @@
   const numberFormatter = new Intl.NumberFormat("zh-CN", {maximumFractionDigits: 1});
   const fmt = value => typeof value === "number" ? numberFormatter.format(value) : esc(value);
   const stackedTrendPalette=["#FFF2CC","#E2F0D9","#C8E8E8","#A8D8EA","#A0C1E8","#DCC5ED","#F0C8C8","#F8D8B0"];
-  const colors = {blue:stackedTrendPalette[4],green:stackedTrendPalette[1],orange:stackedTrendPalette[7],purple:stackedTrendPalette[5],coral:stackedTrendPalette[6]};
+  const colors = {blue:"#4778F5",green:"#36AE78",orange:"#F28A46",purple:"#9570D9",teal:"#29A6B3",pink:"#D86B9B",amber:"#D8A735",indigo:"#6265BC"};
+  const categoryPalette=Object.values(colors);
+  function shadeCategory(color,amount){
+    const target=amount<0?0:255;
+    const channels=color.slice(1).match(/../g).map(pair=>{
+      const channel=parseInt(pair,16);
+      return Math.round(channel+(target-channel)*Math.abs(amount)).toString(16).padStart(2,"0");
+    });
+    return "#"+channels.join("").toUpperCase();
+  }
+  const extendedPalette=[
+    ...categoryPalette,
+    ...categoryPalette.map(color=>shadeCategory(color,-.36)),
+    ...categoryPalette.map(color=>shadeCategory(color,.35))
+  ];
+  const declineColor="#D76565";
+  const otherColor="#9AA3B1";
+  function categoryScale(knownNames=[]){
+    const indexes=new Map(knownNames.map((name,index)=>[name,index]));
+    return value=>{
+      const key=String(value??"").trim().toLowerCase();
+      if(!key||/^(其他|其它|未知|未分类|未识别|未配置)/.test(key))return otherColor;
+      if(indexes.has(key))return extendedPalette[indexes.get(key)%extendedPalette.length];
+      // Workbook-defined categories retain their hue across sessions and different row orders.
+      let hash=2166136261;
+      for(const char of key)hash=Math.imul(hash^char.codePointAt(0),16777619);
+      hash=(hash^(hash>>>16))>>>0;
+      const hue=categoryPalette[hash%categoryPalette.length];
+      const tone=((hash>>>8)%71-35)/100;
+      return shadeCategory(hue,tone);
+    };
+  }
+  const pieColor=categoryScale(["问界","智界","享界","尊界","尚界"]);
+  const optionSeriesColor=categoryScale();
+  const feeBandColor=categoryScale(["免费","0-5000","5000-10000","10000-15000","15000-以上"]);
   const moduleIcons = {
     overview:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
     channel_analysis:"M4 20h16M7 16v-5m5 5V7m5 9V4",
@@ -817,7 +851,7 @@
   }
   function renderSection(item,index,appendix=''){
     const pieBars=item.kind==='bars'&&item.title==='门店渠道订单量';
-    const renderer=pieBars?renderPieChart:({mix_trend:renderMixTrend,mix_combo_trend:renderMixTrend,channel_panel:renderChannelPanel,stacked_trend:renderStackedTrend,table:renderTable,bars:renderBars,donut:renderPieChart,structure_cards:renderStructureCards,funnel:renderFunnel,cohort_matrix:renderCohortMatrix,rank_cards:renderRankCards,rise_rank_cards:data=>renderRankCards(data,'rise'),drop_rank_cards:data=>renderRankCards(data,'drop'),rights:renderRights,fee_band_structure:renderFeeBandStructure,fee_period_bands:renderFeePeriodBands,fee_heatmap:renderFeeHeatmap,heat_table:renderTable,sku_heatmap:renderSkuHeatmap,combo_matrix:renderComboMatrix,tail_distribution:renderTailDistribution,launch_composite:renderLaunch,launch_hourly:renderLaunchHourly,matrix:renderTable,trend:renderTrend,hourly:renderHourly,small_order_rhythm:renderSmallOrderRhythm,cancel_cards:renderCancelCards,history_table:renderHistoryTable,daily_cancel:renderDailyCancel}[item.kind]||renderUnknown);
+    const renderer=pieBars?data=>renderPieChart(data,channelLineColor):({mix_trend:renderMixTrend,mix_combo_trend:renderMixTrend,channel_panel:renderChannelPanel,stacked_trend:renderStackedTrend,table:renderTable,bars:renderBars,donut:renderPieChart,structure_cards:renderStructureCards,funnel:renderFunnel,cohort_matrix:renderCohortMatrix,rank_cards:renderRankCards,rise_rank_cards:data=>renderRankCards(data,'rise'),drop_rank_cards:data=>renderRankCards(data,'drop'),rights:renderRights,fee_band_structure:renderFeeBandStructure,fee_period_bands:renderFeePeriodBands,fee_heatmap:renderFeeHeatmap,heat_table:renderTable,sku_heatmap:renderSkuHeatmap,combo_matrix:renderComboMatrix,tail_distribution:renderTailDistribution,launch_composite:renderLaunch,launch_hourly:renderLaunchHourly,matrix:renderTable,trend:renderTrend,hourly:renderHourly,small_order_rhythm:renderSmallOrderRhythm,cancel_cards:renderCancelCards,history_table:renderHistoryTable,daily_cancel:renderDailyCancel}[item.kind]||renderUnknown);
     const annotationControls=item.kind==="stacked_trend" && item.data?.periods?.length;
     const chartId="trendChart"+index;
     const source=renderPanelSource(item,index);
@@ -838,7 +872,11 @@
     return assignments.get(key);
   }
   const channelColorAssignments=new Map();
-  const channelColor=name=>assignedSeriesColor(channelColorAssignments,name);
+  const channelLineColor=categoryScale([
+    "华为授权体验店","鸿蒙智行用户中心","华为旗舰店","华为智能生活馆",
+    "问界用户中心","智界用户中心","享界用户中心","尊界体验中心","综合店","尚界用户中心"
+  ]);
+  const channelColor=(name,sales)=>sales?assignedSeriesColor(channelColorAssignments,name):channelLineColor(name);
   function channelValue(value,format='number',signed=false){
     if(!channelKnown(value))return '—';
     const prefix=signed&&value>0?'+':'';
@@ -860,7 +898,7 @@
     const cells=values=>values.map((value,index)=>`<td data-period="${esc(history[index].period)}" data-value="${channelKnown(value)?value:''}"${index===history.length-1?' class="channel-current-period"':''}>${channelValue(value,format)}</td>`).join('');
     const body=names.map(name=>{
       const current=channelRow({rows:data.rows},name),stores=key==='active_rate'?`<small>配置 ${channelValue(current?.store_count)} 家</small>`:'';
-      return `<tr data-channel="${esc(name)}"><th scope="row"><span class="channel-row-heading"><i style="background:${channelColor(name)}" aria-hidden="true"></i><span>${esc(name)}${stores}</span></span></th>${storeCell(current?.store_count)}${cells(valuesFor(name))}</tr>`;
+      return `<tr data-channel="${esc(name)}"><th scope="row"><span class="channel-row-heading"><i style="background:${channelColor(name,data.metric==='sales')}" aria-hidden="true"></i><span>${esc(name)}${stores}</span></span></th>${storeCell(current?.store_count)}${cells(valuesFor(name))}</tr>`;
     }).join('');
     const total=totalKey?`<tfoot><tr data-channel="__total__"><th scope="row">${key==='active_rate'?'整体出单率':key==='productivity'?'整体单店产能':'合计'}</th>${storeCell(data.totals?.store_count)}${cells(history.map(entry=>entry.totals?.[totalKey]))}</tr></tfoot>`:'';
     return `<section class="channel-table-block"><div class="channel-subhead"><h3>${esc(label)}</h3><span>${esc(unit)}</span></div><div class="channel-matrix-scroll" data-channel-scroll tabindex="0" role="region" aria-label="${esc(label)}历史表，渠道${showStores?'及门店数':''}列固定，可横向滚动"><table class="channel-matrix" data-channel-table="${key}"><caption class="sr-only">${esc(label)}，${showStores?'门店数为当前配置，':''}各渠道为行、历史周期为列</caption><colgroup><col class="channel-name-col">${showStores?'<col class="channel-store-col">':''}${history.map(()=>'<col class="channel-period-col">').join('')}</colgroup><thead><tr><th scope="col">门店渠道</th>${showStores?'<th scope="col" class="channel-store-count" title="当前配置门店数（家）">门店数</th>':''}${history.map((entry,index)=>`<th scope="col" data-period="${esc(entry.period)}"${index===history.length-1?' class="channel-current-period"':''}>${esc(entry.period)}</th>`).join('')}</tr></thead><tbody>${body}</tbody>${total}</table></div></section>`;
@@ -892,7 +930,7 @@
     return history.map((entry,index)=>`<g class="channel-period-target" data-channel-point="${index}" data-period="${esc(entry.period)}" tabindex="${index===history.length-1?'0':'-1'}" role="img" aria-label="${esc(channelPeriodDescription(data,entry,names))}"><rect x="${index*g.step}" y="${g.top-10}" width="${g.step}" height="${g.bottom-g.top+16}" fill="transparent"/><title>${esc(channelPeriodDescription(data,entry,names))}</title></g>`).join('');
   }
   function channelLegend(names,sales){
-    return `<div class="channel-legend">${names.map(name=>`<span><i style="background:${channelColor(name)}" aria-hidden="true"></i>${esc(name)}</span>`).join('')}${sales?'<span class="channel-total-key"><i aria-hidden="true"></i>总留存大定（右轴）</span>':''}</div>`;
+    return `<div class="channel-legend">${names.map(name=>`<span><i style="background:${channelColor(name,sales)}" aria-hidden="true"></i>${esc(name)}</span>`).join('')}${sales?'<span class="channel-total-key"><i aria-hidden="true"></i>总留存大定（右轴）</span>':''}</div>`;
   }
   function channelHistoryChart(data,history,names){
     const sales=data.metric==='sales',stores=data.metric==='stores',key=stores?'active_rate':'productivity',format=stores?'percent':'capacity',g=channelChartGeometry(history,names,sales||stores);
@@ -910,11 +948,11 @@
       marks=history.map((entry,index)=>{
         if(!channelKnown(sums[index]))return `<text class="channel-missing-mark" x="${(index+.5)*g.step}" y="${g.bottom-8}" text-anchor="middle" data-channel-missing-stack data-period="${esc(entry.period)}">缺失</text>`;
         let cumulative=0;
-        return names.map(name=>{const row=channelRow(entry,name),value=row.share,barHeight=value/leftMax*(g.bottom-g.top),y=g.bottom-(cumulative+value)/leftMax*(g.bottom-g.top);cumulative+=value;return `<rect data-channel="${esc(name)}" data-period="${esc(entry.period)}" data-value="${value}" x="${(index+.5)*g.step-17}" y="${y}" width="34" height="${Math.max(0,barHeight)}" fill="${channelColor(name)}"><title>${esc(name)} · ${esc(entry.period)} · ${channelValue(value,'percent')}</title></rect>${barHeight>=19?`<text class="channel-stack-label" x="${(index+.5)*g.step}" y="${y+barHeight/2+3}" text-anchor="middle">${(value*100).toFixed(0)}%</text>`:''}`}).join('');
+        return names.map(name=>{const row=channelRow(entry,name),value=row.share,barHeight=value/leftMax*(g.bottom-g.top),y=g.bottom-(cumulative+value)/leftMax*(g.bottom-g.top);cumulative+=value;return `<rect data-channel="${esc(name)}" data-period="${esc(entry.period)}" data-value="${value}" x="${(index+.5)*g.step-17}" y="${y}" width="34" height="${Math.max(0,barHeight)}" fill="${channelColor(name,sales)}"><title>${esc(name)} · ${esc(entry.period)} · ${channelValue(value,'percent')}</title></rect>${barHeight>=19?`<text class="channel-stack-label" x="${(index+.5)*g.step}" y="${y+barHeight/2+3}" text-anchor="middle">${(value*100).toFixed(0)}%</text>`:''}`}).join('');
       }).join('');
       marks+=`<path class="channel-total-line" d="${channelLinePath(totals,g,totalMax)}"/>`+totals.map((value,index)=>channelKnown(value)?`<circle class="channel-total-point" data-channel="__total__" data-period="${esc(history[index].period)}" data-value="${value}" cx="${(index+.5)*g.step}" cy="${g.bottom-value/totalMax*(g.bottom-g.top)}" r="3.5"><title>${esc(history[index].period)} · 总留存大定 ${channelValue(value)} 单</title></circle>`:'').join('');
     }else{
-      marks=names.map((name,series)=>`<path class="channel-series-line" data-channel="${esc(name)}" d="${channelLinePath(lineValues[series],g,leftMax)}" stroke="${channelColor(name)}"/>${lineValues[series].map((value,index)=>channelKnown(value)?`<circle class="channel-series-point" data-channel="${esc(name)}" data-period="${esc(history[index].period)}" data-value="${value}" cx="${(index+.5)*g.step}" cy="${g.bottom-value/leftMax*(g.bottom-g.top)}" r="2.6" fill="${channelColor(name)}"><title>${esc(name)} · ${esc(history[index].period)} · ${channelValue(value,format)}</title></circle>`:'').join('')}`).join('');
+      marks=names.map((name,series)=>`<path class="channel-series-line" data-channel="${esc(name)}" d="${channelLinePath(lineValues[series],g,leftMax)}" stroke="${channelColor(name,sales)}"/>${lineValues[series].map((value,index)=>channelKnown(value)?`<circle class="channel-series-point" data-channel="${esc(name)}" data-period="${esc(history[index].period)}" data-value="${value}" cx="${(index+.5)*g.step}" cy="${g.bottom-value/leftMax*(g.bottom-g.top)}" r="2.6" fill="${channelColor(name,sales)}"><title>${esc(name)} · ${esc(history[index].period)} · ${channelValue(value,format)}</title></circle>`:'').join('')}`).join('');
       if(!stores){
         const clipId=`channel-capacity-plot-${channelPanelData.size}`;
         marks=`<defs><clipPath id="${clipId}"><rect x="0" y="${g.top}" width="${g.width}" height="${g.bottom-g.top}"/></clipPath></defs><g clip-path="url(#${clipId})">${marks}</g>`;
@@ -983,7 +1021,7 @@
       const history=channelHistory(data),names=channelNames(data,history),chart=root.querySelector('.channel-chart-block'),tooltip=root.querySelector('[data-channel-tooltip]');
       const showPoint=target=>{
         const entry=history[Number(target.dataset.channelPoint)];if(!entry)return;
-        tooltip.innerHTML=`<strong>${esc(entry.period)}${data.metric==='sales'?` · 总留存大定 ${channelValue(entry.totals?.count)} 单`:''}</strong><ul>${names.map(name=>{const row=channelRow(entry,name),value=data.metric==='sales'?`${channelValue(row?.count)} 单 · ${channelValue(row?.share,'percent')}`:data.metric==='stores'?`${channelValue(row?.active_rate,'percent')} · ${channelValue(row?.active_count)} / ${channelValue(row?.store_count)} 家`:`${channelValue(row?.productivity,'capacity')} 单/店`;return `<li><span><i style="background:${channelColor(name)}"></i>${esc(name)}</span><b>${value}</b></li>`}).join('')}</ul>`;
+        tooltip.innerHTML=`<strong>${esc(entry.period)}${data.metric==='sales'?` · 总留存大定 ${channelValue(entry.totals?.count)} 单`:''}</strong><ul>${names.map(name=>{const row=channelRow(entry,name),value=data.metric==='sales'?`${channelValue(row?.count)} 单 · ${channelValue(row?.share,'percent')}`:data.metric==='stores'?`${channelValue(row?.active_rate,'percent')} · ${channelValue(row?.active_count)} / ${channelValue(row?.store_count)} 家`:`${channelValue(row?.productivity,'capacity')} 单/店`;return `<li><span><i style="background:${channelColor(name,data.metric==='sales')}"></i>${esc(name)}</span><b>${value}</b></li>`}).join('')}</ul>`;
         tooltip.hidden=false;
         const chartBox=chart.getBoundingClientRect(),pointBox=target.getBoundingClientRect(),left=Math.min(Math.max(4,pointBox.left-chartBox.left+pointBox.width/2-tooltip.offsetWidth/2),Math.max(4,chart.clientWidth-tooltip.offsetWidth-4));
         tooltip.style.left=left+'px';tooltip.style.top=Math.max(46,pointBox.top-chartBox.top+16)+'px';
@@ -1037,6 +1075,7 @@
     // Older share-only payloads have values; they contain no quantity to display.
     const combined=!metric,stackedShares=combined||metric==='share';
     const totals=combined?batteryPeriodTotals(periods,series):[],showTotals=totals.some(channelKnown);
+    const seriesColor=combined?optionColor:name=>optionSeriesColor(optionColorKey(name));
     const valuesFor=item=>(combined?item.shares:item.values)||[];
     if(stackedShares){
       series=series.filter(item=>valuesFor(item).some(value=>channelKnown(value)&&value>0));
@@ -1069,14 +1108,14 @@
       if(label){
         labelsByPeriod[i].push({css:'stack-segment-label',y:y+height/2,text:label,tip:describe(item,i)});
       }
-      return `<rect x="${x}" y="${y}" width="${barWidth}" height="${height}" fill="${optionColor(item.name)}"><title>${describe(item,i)}</title></rect>`;
+      return `<rect x="${x}" y="${y}" width="${barWidth}" height="${height}" fill="${seriesColor(item.name)}"><title>${describe(item,i)}</title></rect>`;
     }).join('')).join(''):'';
     const grid=combined?'':[0,.25,.5,.75,1].map(ratio=>{
       const y=g.bottom-ratio*plotHeight;
       return `<line x1="0" x2="${g.width}" y1="${y}" y2="${y}"/>`;
     }).join('');
     const lines=stackedShares?'':series.map(item=>{
-      const color=optionColor(item.name),values=valuesFor(item);
+      const color=seriesColor(item.name),values=valuesFor(item);
       const points=values.map((value,i)=>{
         if(!channelKnown(value))return '';
         const x=(i+.5)*g.step,y=g.bottom-value/lineMax*plotHeight;
@@ -1093,7 +1132,7 @@
       return renderMixLabels(shares,total,(i+.5)*g.step,labelTop,g.bottom-8,labelGap);
     }).join('');
     const labels=periods.map((period,i)=>`<text class="channel-axis-label" x="${(i+.5)*g.step}" y="${g.bottom+20}" text-anchor="middle">${esc(String(period).replace(/^\d{4}-(\d{2}-\d{2})$/,'$1'))}</text>`).join('');
-    const legend=series.map(item=>`<span><i style="background:${optionColor(item.name)}"></i>${esc(item.name)}</span>`).join('')+(showTotals?'<span class="channel-total-key"><i aria-hidden="true"></i>总量（单）</span>':'');
+    const legend=series.map(item=>`<span><i style="background:${seriesColor(item.name)}"></i>${esc(item.name)}</span>`).join('')+(showTotals?'<span class="channel-total-key"><i aria-hidden="true"></i>总量（单）</span>':'');
     const units=metric==='share'?'<div class="channel-axis-units"><span>占比（%）</span></div>':'';
     const leftAxis=combined?'':channelAxisMarkup(lineMax,stackedShares?'percent':'number',g,'left');
     const chartWidth=combined?g.width:g.width+54;
@@ -1106,7 +1145,7 @@
     if(!data?.periods?.length)return '<div class="empty-image">图表Sheet暂无可绘制数据</div>';
     const originalImage=DATA.chart_assets?.[data.image_key];
 
-    const trendLine=colors.blue,seriesFill=index=>stackedTrendPalette[index%stackedTrendPalette.length],periods=data.periods,series=data.series||[],totals=data.totals||[],maxTotal=chartMax(totals),labelMax=Math.max(...periods.map(period=>String(period||"").length),1),left=52,bottom=307,plotH=273,step=Math.max(42,Math.min(labelMax*4.8,90)),W=Math.max(380,periods.length*step+50),H=Math.max(360,bottom+Math.min(labelMax*4.2,80)+14),barW=stackedBarWidth(step);
+    const trendLine=stackedTrendPalette[4],seriesFill=index=>stackedTrendPalette[index%stackedTrendPalette.length],periods=data.periods,series=data.series||[],totals=data.totals||[],maxTotal=chartMax(totals),labelMax=Math.max(...periods.map(period=>String(period||"").length),1),left=52,bottom=307,plotH=273,step=Math.max(42,Math.min(labelMax*4.8,90)),W=Math.max(380,periods.length*step+50),H=Math.max(360,bottom+Math.min(labelMax*4.2,80)+14),barW=stackedBarWidth(step);
     const barTops=[];
     const segmentLabelYs=periods.map(()=>[]);
     const bars=periods.map((period,index)=>{const rates=series.map(item=>Math.max(0,Number(item.values[index]||0))),stackHeight=rates.reduce((sum,rate)=>sum+rate,0)*plotH;let y=bottom-stackHeight;barTops.push(y);const stacks=series.map((item,sIndex)=>{const rate=rates[sIndex],height=rate*plotH,segmentY=y;y+=height;if(!rate)return "";const labelY=avoidLabelY(segmentY+height/2,segmentLabelYs[index],12,bottom-4,12);segmentLabelYs[index].push(labelY);return `<rect x="${left+index*step+(step-barW)/2}" y="${segmentY}" width="${barW}" height="${height}" fill="${seriesFill(sIndex)}"/><text class="chart-data-label stack-segment-label" x="${left+index*step+step/2}" y="${labelY}" text-anchor="middle">${(rate*100).toFixed(0)}%</text>`}).join("");const lx=left+index*step+step-2,ly=bottom+13;return `${stacks}<text x="${lx}" y="${ly}" text-anchor="end" transform="rotate(-40 ${lx} ${ly})" font-size="12" fill="#718396">${esc(period)}</text>`}).join("");
@@ -1136,48 +1175,47 @@
   }
   function formatTableCell(value,type){if(["number","percent","signed_percent"].includes(type)&&(value==null||typeof value==="string"&&!value.trim()))return '—';const number=Number(value);if(type==="percent"&&Number.isFinite(number))return `${(number*100).toFixed(1)}%`;if(type==="signed_percent"&&Number.isFinite(number)){const result=number*100;return `<span class="change ${result>=0?"pos":"neg"}">${result>=0?"+":""}${result.toFixed(1)}%</span>`}if(type==="number"&&Number.isFinite(number))return number.toLocaleString("zh-CN",{maximumFractionDigits:1});return fmt(value)}
   function shareValue(row){const value=Number(row.share??row.value??0);return Math.abs(value)<=1.5?value*100:value}
-  function renderBars(data){
-    const palette=state.module==='cancellation'?rhythmColors:colors;
-    const rows=data?.rows||[],max=Math.max(...rows.map(shareValue),1),color=palette[data.color]||palette.blue;
+  function renderBars(data,barColor){
+    const rows=data?.rows||[],max=Math.max(...rows.map(shareValue),1),color=barColor||(data.color==="coral"?declineColor:colors[data.color]||colors.blue);
     return `<div class="bars">${rows.map(row=>{const value=shareValue(row);return `<div class="bar-row"><label title="${esc(row.label)}">${esc(row.label)}</label><div class="track"><div class="fill" style="width:${Math.max(value/max*100,1)}%;background:${color}"></div></div><b>${value.toFixed(1)}%${row.count!=null?` (${fmt(row.count)})`:""}</b></div>`}).join("")}</div>`;
   }
-  function renderPieChart(data){
+  function renderPieChart(data,seriesColor=pieColor){
     const source=(data?.rows||[]).map(row=>{const share=Number(row.share),count=Number(row.count),value=Number.isFinite(share)?share:Number.isFinite(count)?count:0;return {...row,value}}).filter(row=>row.value>0),total=source.reduce((sum,row)=>sum+row.value,0);
     if(!source.length||!total)return '<div class="empty-image">暂无可绘制数据</div>';
-    const palette=stackedTrendPalette,radius=70,circumference=2*Math.PI*radius;let offset=0;
-    const slices=source.map((row,index)=>{const length=row.value/total*circumference,markup=`<circle cx="100" cy="100" r="${radius}" stroke="${palette[index%palette.length]}" stroke-width="30" stroke-dasharray="${length} ${circumference-length}" stroke-dashoffset="${-offset}"/>`;offset+=length;return markup}).join('');
+    const radius=70,circumference=2*Math.PI*radius;let offset=0;
+    const slices=source.map(row=>{const length=row.value/total*circumference,markup=`<circle cx="100" cy="100" r="${radius}" stroke="${seriesColor(row.label)}" stroke-width="30" stroke-dasharray="${length} ${circumference-length}" stroke-dashoffset="${-offset}"/>`;offset+=length;return markup}).join('');
     offset=0;
-    const sliceLabels=source.map((row,index)=>{const length=row.value/total*circumference,percent=row.value/total*100,angle=(offset+length/2)/circumference*2*Math.PI-Math.PI/2,x=100+Math.cos(angle)*radius,y=100+Math.sin(angle)*radius;offset+=length;return `<text class="pie-slice-label" x="${x.toFixed(2)}" y="${y.toFixed(2)}" text-anchor="middle" aria-label="${esc(row.label)} ${percent.toFixed(1)}%">${percent.toFixed(1)}%</text>`}).join('');
+    const sliceLabels=source.map(row=>{const length=row.value/total*circumference,percent=row.value/total*100,angle=(offset+length/2)/circumference*2*Math.PI-Math.PI/2,x=100+Math.cos(angle)*radius,y=100+Math.sin(angle)*radius;offset+=length;return `<text class="pie-slice-label" x="${x.toFixed(2)}" y="${y.toFixed(2)}" text-anchor="middle" aria-label="${esc(row.label)} ${percent.toFixed(1)}%">${percent.toFixed(1)}%</text>`}).join('');
     const totalCount=source.every(row=>Number.isFinite(Number(row.count)))?source.reduce((sum,row)=>sum+Number(row.count||0),0):null;
-    const legend=source.map((row,index)=>{const percent=row.value/total*100,count=Number.isFinite(Number(row.count))?` · ${fmt(Number(row.count))}单`:'';return `<div class="pie-legend-row"><span><i style="background:${palette[index%palette.length]}"></i><b title="${esc(row.label)}">${esc(row.label)}</b></span><strong>${percent.toFixed(1)}%${count}</strong></div>`}).join('');
+    const legend=source.map(row=>{const percent=row.value/total*100,count=Number.isFinite(Number(row.count))?` · ${fmt(Number(row.count))}单`:'';return `<div class="pie-legend-row"><span><i style="background:${seriesColor(row.label)}"></i><b title="${esc(row.label)}">${esc(row.label)}</b></span><strong>${percent.toFixed(1)}%${count}</strong></div>`}).join('');
     return `<div class="pie-chart"><div class="pie-visual"><svg viewBox="0 0 200 200" role="img" aria-label="占比圆环图"><circle class="pie-track" cx="100" cy="100" r="${radius}"/><g transform="rotate(-90 100 100)">${slices}</g><g class="pie-slice-labels">${sliceLabels}</g><text class="pie-total" x="100" y="96" text-anchor="middle">${totalCount!=null?fmt(totalCount):`${total.toFixed(1)}%`}</text><text class="pie-total-label" x="100" y="113" text-anchor="middle">${totalCount!=null?'合计':'占比'}</text></svg></div><div class="pie-legend">${legend}</div></div>`;
   }
-  function renderStructureCards(groups){return `<div class="structure-grid">${groups.map((group,index)=>{const battery=/电池包/.test(String(group.name||""));return `<section class="structure-card"><h3>${esc(group.name)}</h3><div class="bars">${group.rows.map(row=>{const value=shareValue(row),change=Number(row.change||0)*100,color=battery?optionColor(row.label):stackedTrendPalette[index%stackedTrendPalette.length];return `<div class="bar-row"><label>${esc(row.label)}<span class="change ${change>=0?"pos":"neg"}">${change>=0?"+":""}${change.toFixed(1)}%</span></label><div class="track"><div class="fill" style="width:${Math.min(value,100)}%;background:${color}"></div></div><b>${value.toFixed(1)}%</b></div>`}).join("")}</div></section>`}).join("")}</div>`}
+  function renderStructureCards(groups){return `<div class="structure-grid">${groups.map(group=>`<section class="structure-card"><h3>${esc(group.name)}</h3><div class="bars">${group.rows.map(row=>{const value=shareValue(row),change=Number(row.change||0)*100,color=optionSeriesColor(optionColorKey(row.label));return `<div class="bar-row"><label>${esc(row.label)}<span class="change ${change>=0?"pos":"neg"}">${change>=0?"+":""}${change.toFixed(1)}%</span></label><div class="track"><div class="fill" style="width:${Math.min(value,100)}%;background:${color}"></div></div><b>${value.toFixed(1)}%</b></div>`}).join("")}</div></section>`).join("")}</div>`}
   function renderFunnel(stages){
-    const palette=stackedTrendPalette,rate=value=>Number.isFinite(value)?`${(value*100).toFixed(1)}%`:'—',quantity=value=>Number.isFinite(value)?fmt(value):'—';
-    return `<div class="funnel"><div class="funnel-row head"><span>阶段</span><span>规模</span><span>数量</span><span>总占比</span><span>阶段转化</span><span>流失</span></div>${stages.map((stage,index)=>`<div class="funnel-row"><span>${esc(stage.label)}</span><div class="funnel-track">${Number.isFinite(stage.total_rate)?`<div class="funnel-fill" style="width:${Math.max(stage.total_rate*100,1)}%;background:${palette[index%palette.length]}">${rate(stage.total_rate)}</div>`:'<span title="数据缺失或分母为0">—</span>'}</div><b>${quantity(stage.value)}</b><b>${rate(stage.total_rate)}</b><b>${rate(stage.stage_rate)}</b><b>${quantity(stage.loss)}</b></div>`).join("")}</div>`}
+    const rate=value=>Number.isFinite(value)?`${(value*100).toFixed(1)}%`:'—',quantity=value=>Number.isFinite(value)?fmt(value):'—';
+    return `<div class="funnel"><div class="funnel-row head"><span>阶段</span><span>规模</span><span>数量</span><span>总占比</span><span>阶段转化</span><span>流失</span></div>${stages.map(stage=>`<div class="funnel-row"><span>${esc(stage.label)}</span><div class="funnel-track">${Number.isFinite(stage.total_rate)?`<div class="funnel-fill" style="width:${Math.max(stage.total_rate*100,1)}%;background:var(--chart-blue-tint)">${rate(stage.total_rate)}</div>`:'<span title="数据缺失或分母为0">—</span>'}</div><b>${quantity(stage.value)}</b><b>${rate(stage.total_rate)}</b><b>${rate(stage.stage_rate)}</b><b>${quantity(stage.loss)}</b></div>`).join("")}</div>`}
   function renderCohortMatrix(cohorts){
     const columns=["大定批次",...cohorts[0].stages.slice(1).map(stage=>stage.label),"大定→锁单","锁单→交付"];
     const rows=cohorts.map(cohort=>[cohort.period,...cohort.stages.slice(1).map(stage=>stage.total_rate),cohort.order_to_lock_days,cohort.lock_to_delivery_days]);
-    return `<div class="table-wrap"><table class="data-table"><thead><tr>${columns.map(column=>`<th>${esc(column)}</th>`).join("")}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map((value,index)=>index>0&&index<row.length-2?(Number.isFinite(value)?`<td class="heat-cell" style="background:rgba(160,193,232,${.05+Math.pow(value,1.6)*.7})">${(value*100).toFixed(1)}%</td>`:'<td title="数据缺失或分母为0">—</td>'):`<td>${index>=row.length-2?(Number.isFinite(value)?fmt(value)+"天":'—'):esc(value)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    return `<div class="table-wrap"><table class="data-table"><thead><tr>${columns.map(column=>`<th>${esc(column)}</th>`).join("")}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map((value,index)=>index>0&&index<row.length-2?(Number.isFinite(value)?`<td class="heat-cell" style="background:rgba(var(--chart-heat-rgb),${.04+Math.pow(value,1.6)*.44})">${(value*100).toFixed(1)}%</td>`:'<td title="数据缺失或分母为0">—</td>'):`<td>${index>=row.length-2?(Number.isFinite(value)?fmt(value)+"天":'—'):esc(value)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   }
-  function renderRankCards(cards,kind){const directional=kind==='rise'||kind==='drop',directionalClass=directional?` rank-grid-${kind}`:'';return `<div class="rank-grid${directionalClass}">${Object.entries(cards||{}).map(([name,entry])=>{const rows=Array.isArray(entry)?entry:entry.rows||[];if(!rows.length)return `<article class="rank-card"><h3>${esc(name)} · 暂无上榜车型</h3><p class="empty">${esc(entry.empty_reason||"暂无可比排名")}</p></article>`;const maxRate=Math.max(...rows.map(row=>Math.abs(Number(row.rate)||0)),0);return `<article class="rank-card"><h3>${esc(name)} · TOP${rows.length}</h3><ol>${rows.map(row=>{const meta=[row.rate!=null?`${(Number(row.rate)*100).toFixed(1)}%`:"",row.amount!=null?`${fmt(row.amount)}元`:""].filter(Boolean).join(" · ");if(!directional)return `<li><b>${row.rank}</b><span>${esc(row.label)}${meta?`<small>${esc(meta)}</small>`:""}</span></li>`;const rate=Number(row.rate),rateLabel=row.rate!=null&&Number.isFinite(rate)?`${(rate*100).toFixed(1)}%`:'—',width=maxRate>0&&Number.isFinite(rate)?Math.min(Math.abs(rate)/maxRate*100,100):0,amount=row.amount!=null?`${fmt(row.amount)}元`:'';return `<li><b class="rank-index">${row.rank}</b><span class="rank-name">${esc(row.label)}${amount?`<small>${esc(amount)}</small>`:''}</span><div class="rank-bar" aria-hidden="true"><i style="width:${width.toFixed(1)}%"></i></div><strong class="rank-rate">${rateLabel}</strong></li>`}).join("")}</ol></article>`}).join("")}</div>`}
+  function renderRankCards(cards,kind){const directional=kind==='rise'||kind==='drop',directionalClass=directional?` rank-grid-${kind}`:'';return `<div class="rank-grid${directionalClass}">${Object.entries(cards||{}).map(([name,entry])=>{const rows=Array.isArray(entry)?entry:entry.rows||[];if(!rows.length)return `<article class="rank-card"><h3>${esc(name)} · 暂无上榜车型</h3><p class="empty">${esc(entry.empty_reason||"暂无可比排名")}</p></article>`;const maxRate=Math.max(...rows.map(row=>Math.abs(Number(row.rate)||0)),0);return `<article class="rank-card"><h3>${esc(name)} · TOP${rows.length}</h3><ol>${rows.map(row=>{const meta=[row.rate!=null?`${(Number(row.rate)*100).toFixed(1)}%`:"",row.amount!=null?`${fmt(row.amount)}元`:""].filter(Boolean).join(" · ");if(!directional)return `<li><b>${row.rank}</b><span>${esc(row.label)}${meta?`<small>${esc(meta)}</small>`:""}</span></li>`;const rate=Number(row.rate),rateLabel=row.rate!=null&&Number.isFinite(rate)?`${kind==="rise"?"+":"−"}${(Math.abs(rate)*100).toFixed(1)}%`:'—',width=maxRate>0&&Number.isFinite(rate)?Math.min(Math.abs(rate)/maxRate*100,100):0,amount=row.amount!=null?`${fmt(row.amount)}元`:'';return `<li><b class="rank-index">${row.rank}</b><span class="rank-name">${esc(row.label)}${amount?`<small>${esc(amount)}</small>`:''}</span><div class="rank-bar" aria-hidden="true"><i style="width:${width.toFixed(1)}%"></i></div><strong class="rank-rate">${rateLabel}</strong></li>`}).join("")}</ol></article>`}).join("")}</div>`}
   function renderRights(data){return `<div class="rights"><strong>权益金额 ${fmt(data.amount)} 元</strong><p>${esc(data.text)}</p></div>`}
   function renderFeeBandStructure(data){
-    const bands=data?.bands||[],rows=data?.rows||[],palette=stackedTrendPalette;
-    const legend=`<div class="legend fee-legend">${bands.map((band,index)=>`<span><i style="background:${palette[index%palette.length]}"></i>${esc(band)}</span>`).join("")}</div>`;
-    const body=rows.map(row=>{const total=row.values.reduce((sum,value)=>sum+Number(value||0),0),denominator=total||1;return `<div class="fee-band-row"><label title="${esc(row.label)}">${esc(row.label)}</label><div class="fee-band-chart"><div class="fee-band-track">${row.values.map((value,index)=>{const share=Number(value||0)/denominator*100;return `<i style="width:${share}%;background:${palette[index%palette.length]}" title="${esc(bands[index])} ${share.toFixed(1)}%"></i>`}).join("")}</div><div class="segment-data-labels">${row.values.map((value,index)=>{const share=Number(value||0)/denominator*100;return `<span><i style="background:${palette[index%palette.length]}"></i>${share.toFixed(1)}%</span>`}).join("")}</div></div><b>${fmt(total)}单</b></div>`}).join("");
+    const bands=data?.bands||[],rows=data?.rows||[];
+    const legend=`<div class="legend fee-legend">${bands.map(band=>`<span><i style="background:${feeBandColor(band)}"></i>${esc(band)}</span>`).join("")}</div>`;
+    const body=rows.map(row=>{const total=row.values.reduce((sum,value)=>sum+Number(value||0),0),denominator=total||1;return `<div class="fee-band-row"><label title="${esc(row.label)}">${esc(row.label)}</label><div class="fee-band-chart"><div class="fee-band-track">${row.values.map((value,index)=>{const share=Number(value||0)/denominator*100;return `<i style="width:${share}%;background:${feeBandColor(bands[index])}" title="${esc(bands[index])} ${share.toFixed(1)}%"></i>`}).join("")}</div><div class="segment-data-labels">${row.values.map((value,index)=>{const share=Number(value||0)/denominator*100;return `<span><i style="background:${feeBandColor(bands[index])}"></i>${share.toFixed(1)}%</span>`}).join("")}</div></div><b>${fmt(total)}单</b></div>`}).join("");
     return `${legend}<div class="fee-band-list">${body}</div>`;
   }
   function renderFeePeriodBands(data){
-    const periods=data?.periods||[],series=data?.series||[],palette=stackedTrendPalette;
-    const legend=`<div class="legend fee-legend">${series.map((item,index)=>`<span><i style="background:${palette[index%palette.length]}"></i>${esc(item.name)}</span>`).join("")}</div>`;
-    const columns=periods.map((period,index)=>{const actual=Object.prototype.hasOwnProperty.call(data,'actual_totals')?data.actual_totals?.[index]:data.actual_total,amount=actual!==null&&actual!==undefined&&typeof actual!=='boolean'&&String(actual).trim()!==''&&Number.isFinite(Number(actual))?fmt(actual):'\u2014';const total=series.reduce((sum,item)=>sum+Number(item.values[index]||0),0)||1;return `<div class="fee-period-col"><div class="fee-period-stack">${series.map((item,sIndex)=>{const share=Number(item.values[index]||0)/total*100;return `<i style="height:${share}%;background:${palette[sIndex%palette.length]}" title="${esc(item.name)} ${share.toFixed(1)}%"><span>${share.toFixed(1)}%</span></i>`}).join("")}</div><b>${esc(period)}</b><small>实际金额总计 ${amount}元</small></div>`}).join("");
+    const periods=data?.periods||[],series=data?.series||[];
+    const legend=`<div class="legend fee-legend">${series.map(item=>`<span><i style="background:${feeBandColor(item.name)}"></i>${esc(item.name)}</span>`).join("")}</div>`;
+    const columns=periods.map((period,index)=>{const actual=Object.prototype.hasOwnProperty.call(data,'actual_totals')?data.actual_totals?.[index]:data.actual_total,amount=actual!==null&&actual!==undefined&&typeof actual!=='boolean'&&String(actual).trim()!==''&&Number.isFinite(Number(actual))?fmt(actual):'\u2014';const total=series.reduce((sum,item)=>sum+Number(item.values[index]||0),0)||1;return `<div class="fee-period-col"><div class="fee-period-stack">${series.map(item=>{const share=Number(item.values[index]||0)/total*100;return `<i style="height:${share}%;background:${feeBandColor(item.name)}" title="${esc(item.name)} ${share.toFixed(1)}%"><span>${share.toFixed(1)}%</span></i>`}).join("")}</div><b>${esc(period)}</b><small>实际金额总计 ${amount}元</small></div>`}).join("");
     return `${legend}<div class="fee-period-chart" style="--periods:${Math.max(periods.length,1)}">${columns}</div>`;
   }
   function renderFeeHeatmap(data){
     const periods=data?.periods||[],rows=data?.rows||[],columns=Math.max(periods.length,1);
-    return `<div class="fee-heatmap"><div class="fee-heat-row" style="--cols:${columns}"><div class="heat-head">选配项</div>${periods.map(period=>`<div class="heat-head">${esc(period)}</div>`).join("")}</div>${rows.map(row=>`<div class="fee-heat-row" style="--cols:${columns}"><div class="heat-label" title="${esc(row.group)} · ${esc(row.label)}"><small>${esc(row.group)}</small>${esc(row.label)}</div>${periods.map((_,index)=>{const value=Number(row.values[index]||0);return `<div class="fee-heat-cell" style="background:rgba(160,193,232,${.08+Math.min(value,1)*.68})">${(value*100).toFixed(1)}%</div>`}).join("")}</div>`).join("")}</div>`;
+    return `<div class="fee-heatmap"><div class="fee-heat-row" style="--cols:${columns}"><div class="heat-head">选配项</div>${periods.map(period=>`<div class="heat-head">${esc(period)}</div>`).join("")}</div>${rows.map(row=>`<div class="fee-heat-row" style="--cols:${columns}"><div class="heat-label" title="${esc(row.group)} · ${esc(row.label)}"><small>${esc(row.group)}</small>${esc(row.label)}</div>${periods.map((_,index)=>{const value=Number(row.values[index]||0);return `<div class="fee-heat-cell" style="background:rgba(var(--chart-heat-rgb),${.04+Math.min(value,1)*.44})">${(value*100).toFixed(1)}%</div>`}).join("")}</div>`).join("")}</div>`;
   }
   function bindSkuHeatmaps(){
     document.querySelectorAll('[data-sku-scroll]').forEach(scroll=>{
@@ -1213,13 +1251,13 @@
   }
   function renderSkuHeatmap(data){
     const periods=data?.periods||[],rows=data?.rows||[],columns=Math.max(periods.length,1);
-    return `<div class="sku-heatmap-scroll" data-sku-scroll tabindex="0" role="region" aria-label="SKU累计锁单占比历史表，首列固定，可左右拖动或使用左右方向键查看全部周期"><div class="heatmap sku-heatmap"><div class="heatmap-row" style="--cols:${columns}"><div class="heat-head">累计锁单</div>${periods.map(p=>`<div class="heat-head" data-sku-period="${esc(p)}">${esc(p)}</div>`).join("")}</div>${rows.map(row=>`<div class="heatmap-row" style="--cols:${columns}"><div class="heat-label">${esc(row.label)}</div>${periods.map((_,index)=>{const raw=row.values[index];if(raw==null||!Number.isFinite(Number(raw)))return '<div title="该周期未提供累计锁单占比">—</div>';const value=Number(raw);return `<div style="background:rgba(200,232,232,${.12+value*.72})">${(value*100).toFixed(1)}%</div>`}).join("")}</div>`).join("")}</div></div>`;
+    return `<div class="sku-heatmap-scroll" data-sku-scroll tabindex="0" role="region" aria-label="SKU累计锁单占比历史表，首列固定，可左右拖动或使用左右方向键查看全部周期"><div class="heatmap sku-heatmap"><div class="heatmap-row" style="--cols:${columns}"><div class="heat-head">累计锁单</div>${periods.map(p=>`<div class="heat-head" data-sku-period="${esc(p)}">${esc(p)}</div>`).join("")}</div>${rows.map(row=>`<div class="heatmap-row" style="--cols:${columns}"><div class="heat-label">${esc(row.label)}</div>${periods.map((_,index)=>{const raw=row.values[index];if(raw==null||!Number.isFinite(Number(raw)))return '<div title="该周期未提供累计锁单占比">—</div>';const value=Number(raw);return `<div style="background:rgba(var(--chart-heat-rgb),${.04+value*.44})">${(value*100).toFixed(1)}%</div>`}).join("")}</div>`).join("")}</div></div>`;
   }
   function renderComboMatrix(data){
     const groups=data?.groups||[];
     if(!groups.length)return '<div class="empty-image">组合Sheet暂无可绘制数据</div>';
     const controls=`<div class="combo-controls" role="group" aria-label="配置组合维度">${groups.map((group,index)=>`<button data-combo-switch="${index}" class="${index===0?"active":""}" aria-pressed="${index===0}">${esc(group.name)}</button>`).join("")}</div>`;
-    const panels=groups.map((group,groupIndex)=>{const columns=Math.max(group.periods.length,1);const rows=group.rows||[];return `<div class="combo-matrix-panel sku-heatmap-scroll" data-combo-panel="${groupIndex}" data-sku-scroll tabindex="0" role="region" aria-label="${esc(group.name)}配置组合历史表，可左右拖动或使用左右方向键查看全部周期" ${groupIndex?"hidden":""}><div class="combo-matrix-grid" style="--cols:${columns}"><div class="combo-matrix-head">组合</div>${group.periods.map(period=>`<div class="combo-matrix-head" data-sku-period="${esc(period)}">${esc(period)}</div>`).join("")}${rows.map(row=>`<div class="combo-matrix-label" title="${esc(row.rank)} · ${esc(row.label)}"><b>${esc(row.rank)}</b><span>${esc(row.label)}</span></div>${row.values.map(value=>{if(value==null||!Number.isFinite(Number(value)))return '<div class="combo-matrix-cell" title="该周期未提供配置组合占比">—</div>';const number=Number(value),alpha=.04+Math.min(number,1)*.6;return `<div class="combo-matrix-cell" style="background:rgba(200,232,232,${alpha.toFixed(2)})"><b>${(number*100).toFixed(1)}%</b></div>`}).join("")}`).join("")}</div></div>`}).join("");
+    const panels=groups.map((group,groupIndex)=>{const columns=Math.max(group.periods.length,1);const rows=group.rows||[];return `<div class="combo-matrix-panel sku-heatmap-scroll" data-combo-panel="${groupIndex}" data-sku-scroll tabindex="0" role="region" aria-label="${esc(group.name)}配置组合历史表，可左右拖动或使用左右方向键查看全部周期" ${groupIndex?"hidden":""}><div class="combo-matrix-grid" style="--cols:${columns}"><div class="combo-matrix-head">组合</div>${group.periods.map(period=>`<div class="combo-matrix-head" data-sku-period="${esc(period)}">${esc(period)}</div>`).join("")}${rows.map(row=>`<div class="combo-matrix-label" title="${esc(row.rank)} · ${esc(row.label)}"><b>${esc(row.rank)}</b><span>${esc(row.label)}</span></div>${row.values.map(value=>{if(value==null||!Number.isFinite(Number(value)))return '<div class="combo-matrix-cell" title="该周期未提供配置组合占比">—</div>';const number=Number(value),alpha=.04+Math.min(number,1)*.44;return `<div class="combo-matrix-cell" style="background:rgba(var(--chart-heat-rgb),${alpha.toFixed(2)})"><b>${(number*100).toFixed(1)}%</b></div>`}).join("")}`).join("")}</div></div>`}).join("");
     return `<div class="combo-matrix">${controls}${panels}</div>`;
   }
   function renderTailDistribution(rows){return renderColumns(rows||[],colors.purple)}
@@ -1233,9 +1271,9 @@
       return {label,date:data.grain==='week'?'':data.dates?.[index],stage:/^D\d+$/i.test(label)?label:'',total,values:{small:small[index],direct:direct[index]},rates:{smallRate:smallRate?.[index],bigRate:bigRate?.[index]},tooltip:known(total)?`${label} · ${unit}直接大定 ${fmt(direct[index])} · ${unit}小订转大 ${fmt(small[index])} · 来源合计 ${fmt(total)}`:`${label} · ${unit}来源数据尚未更新或不完整，不按0绘制`};
     });
     const lines=[];
-    if(Array.isArray(smallRate)&&smallRate.length)lines.push({key:'smallRate',label:'累计小转大率（累计小转大÷总小订）',color:'#A65300',textColor:'#A65300',digits:1});
-    if(Array.isArray(bigRate)&&bigRate.length)lines.push({key:'bigRate',label:'累计直接大定占比',color:'#200036',textColor:'#200036',digits:1});
-    return renderRhythmChart({kind:'launch-day',title:`首销期${unit}订单来源`,rows,maxValue:chartMax(rows.map(row=>row.total)),series:[{key:'small',label:unit+'小订转大',color:rhythmColors.green},{key:'direct',label:unit+'直接大定',color:rhythmColors.blue}],lines:[]})+renderLaunchRateTrends(rows,lines);
+    if(Array.isArray(smallRate)&&smallRate.length)lines.push({key:'smallRate',label:'累计小转大率（累计小转大÷总小订）',color:colors.indigo,digits:1});
+    if(Array.isArray(bigRate)&&bigRate.length)lines.push({key:'bigRate',label:'累计直接大定占比',color:colors.teal,digits:1});
+    return renderRhythmChart({kind:'launch-day',title:`首销期${unit}订单来源`,rows,maxValue:chartMax(rows.map(row=>row.total)),series:[{key:'small',label:unit+'小订转大',color:colors.green},{key:'direct',label:unit+'直接大定',color:colors.blue}],lines:[]})+renderLaunchRateTrends(rows,lines);
   }
   function renderSmallOrderRhythm(rows){
     if(!rows?.length)return '<div class="empty-image">暂无小订期节奏数据</div>';
@@ -1245,7 +1283,7 @@
     });
     return renderRhythmChart({kind:'small-day',title:'小订期间订单、留存、退订与留存率趋势',rows:data,maxValue:chartMax(rows.flatMap(row=>[row.orders,row.retained,row.cancel])),series:[{key:'retained',label:'留存小订',color:rhythmColors.green},{key:'cancel',label:'退订',color:rhythmColors.coral}],lines:[{key:'retention',label:'留存率',color:'#0070C0',textColor:'#075fa8',digits:0}]});
   }
-  function renderTrend(rows){return renderColumns(rows.map(row=>({label:row.period,value:row.daily||0})),colors.coral)}
+  function renderTrend(rows){return renderColumns(rows.map(row=>({label:row.period,value:row.daily||0})),declineColor)}
   function renderDailyCancel(rows){
     if(!rows?.length)return '<div class="empty-image">暂无日度退订数据</div>';
     const data=rows.map(row=>{
@@ -1264,7 +1302,7 @@
       const count=Number(row.count||0),cancel=Number(row.cancel||0),kept=Math.max(count-cancel,0);
       return {label:row.hour+'时',hoverHeading:row.hour+'时 · '+selection,total:count,values:{kept,cancel},tips:{kept:`小订留存 ${fmt(kept)}`,cancel:`退订 ${fmt(cancel)} · 总计 ${fmt(count)}`},tooltip:`${row.hour}时 · 小订留存 ${fmt(kept)} · 退订 ${fmt(cancel)} · 总计 ${fmt(count)}`};
     });
-    return renderRhythmChart({kind:'small-hour',title:'分时小订与退订节奏',rows:points,maxValue:chartMax(data.map(row=>row.count)),series:[{key:'kept',label:'留存小订',color:rhythmColors.green},{key:'cancel',label:'退订',color:rhythmColors.coral}]});
+    return renderRhythmChart({kind:'small-hour',title:'分时小订与退订节奏',rows:points,maxValue:chartMax(data.map(row=>row.count)),series:[{key:'kept',label:'留存小订',color:colors.green},{key:'cancel',label:'退订',color:declineColor}]});
   }
   function renderHourly(rows){
     const days=[...new Set((rows||[]).map(row=>String(row.period||"")).filter(Boolean))];
@@ -1280,7 +1318,7 @@
       const orders=Number(row.orders||0),small=Number(row.small||0),direct=Number(row.direct||0);
       return {label:row.hour+'时',hoverHeading:row.hour+'时 · '+selection,total:orders,values:{small,direct},tips:{small:`小订转大 ${fmt(small)}`,direct:`直接大定 ${fmt(direct)} · 总计 ${fmt(orders)}`},tooltip:`${row.hour}时 · 小订转大 ${fmt(small)} · 直接大定 ${fmt(direct)} · 总计 ${fmt(orders)}`};
     });
-    return renderRhythmChart({kind:'launch-hour',title:'分时首销节奏',rows:points,maxValue:chartMax(data.map(row=>row.orders)),series:[{key:'small',label:'小订转大',color:rhythmColors.green},{key:'direct',label:'直接大定',color:rhythmColors.blue}]});
+    return renderRhythmChart({kind:'launch-hour',title:'分时首销节奏',rows:points,maxValue:chartMax(data.map(row=>row.orders)),series:[{key:'small',label:'小订转大',color:colors.green},{key:'direct',label:'直接大定',color:colors.blue}]});
   }
   function renderLaunchHourly(rows){
     const days=[...new Set((rows||[]).map(row=>String(row.period||"")).filter(Boolean))];
@@ -1288,7 +1326,7 @@
     return `<div class="hourly-wrap"><div class="hourly-toolbar"><span>分时口径</span><select data-launch-hourly-select aria-label="分时口径" data-launch-hourly-rows="${esc(JSON.stringify(rows||[]))}">${options}</select></div><div data-launch-hourly-body>${renderLaunchHourlyChart(rows,"总计")}</div></div>`;
   }
   function renderColumns(rows,color){const known=row=>row.value!=null&&Number.isFinite(Number(row.value)),max=chartMax(rows.filter(known).map(row=>row.value));return `<div class="trend">${rows.map(row=>`<div class="trend-col"><i style="height:${known(row)?Number(row.value)/max*100:0}%;background:${color}"><b class="column-data-label"${known(row)?'':' title="该周期数据未提供"'}>${known(row)?fmt(row.value):"—"}</b></i><span>${esc(row.label)}</span></div>`).join("")}</div>`}
-  function renderCancelCards(groups){return `<div class="cancel-grid">${groups.map((group,index)=>`<section class="structure-card"><h3>${esc(group.name)}</h3>${renderBars({color:["orange","coral","purple","blue","coral","green","orange"][index%7],rows:group.rows})}</section>`).join("")}</div>`}
+  function renderCancelCards(groups){return `<div class="cancel-grid">${groups.map(group=>`<section class="structure-card"><h3>${esc(group.name)}</h3>${renderBars({rows:group.rows},optionSeriesColor(group.name))}</section>`).join("")}</div>`}
   function renderUnknown(){return '<div class="empty-image">暂不支持该组件</div>'}
 
   let rawRowsCache=[],rawRowsKey=null,rawRenderRevision=0,rawSearchTimer=null;

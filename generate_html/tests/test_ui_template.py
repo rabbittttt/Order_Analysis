@@ -13,6 +13,38 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DashboardTemplateTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node unavailable")
+    def test_category_identity_and_directional_ranking_colors(self):
+        script = (ROOT / "templates/dashboard.js").read_text(encoding="utf-8")
+        palette = script[script.index("  const displayText ="):script.index("  const moduleIcons")]
+        channels = script[script.index("  const channelLineColor="):script.index("  const channelColor=")]
+        donut = script[script.index("  function renderPieChart("):script.index("  function renderStructureCards(")]
+        ranks = script[script.index("  function renderRankCards("):script.index("  function renderRights(")]
+        checks = r"""
+const assert=require('node:assert/strict');
+const activeChannels=['华为授权体验店','鸿蒙智行用户中心','华为旗舰店','华为智能生活馆','问界用户中心','智界用户中心','享界用户中心','综合店','尊界体验中心','尚界用户中心'];
+assert.equal(new Set(activeChannels.map(channelLineColor)).size,activeChannels.length);
+assert.equal(channelLineColor('其他渠道'),otherColor);
+assert.equal(channelLineColor('华为授权体验店'),colors.blue);
+const newNames=Array.from({length:20},(_,i)=>'新增分类'+i);
+assert(new Set(newNames.map(channelLineColor)).size>8);
+const names=['华为授权体验店','鸿蒙智行用户中心','某新渠道','其他渠道'];
+const forward=categoryScale(names.slice(0,2)),reverse=categoryScale(names.slice(0,2));
+const byName=new Map(names.map(name=>[name,forward(name)]));
+for(const name of [...names].reverse())assert.equal(reverse(name),byName.get(name));
+assert.equal(forward('其他渠道'),otherColor);
+assert.equal(new Set(Object.values(colors)).size,8);
+const donut=renderPieChart({rows:names.map(label=>({label,count:10}))},forward);
+for(const name of names){
+  assert(donut.includes('stroke="'+forward(name)+'"'));
+  assert(donut.includes('background:'+forward(name)+'"></i><b title="'+name+'"'));
+}
+const cards={订单:[{rank:1,label:'某车型',rate:.125}]};
+assert(renderRankCards(cards,'rise').includes('+12.5%'));
+assert(renderRankCards(cards,'drop').includes('−12.5%'));
+"""
+        subprocess.run([shutil.which("node"), "-e", palette + channels + donut + ranks + checks], check=True, capture_output=True)
+
     def test_trend_annotations_use_compact_markers_with_complete_details(self):
         node = shutil.which('node')
         if not node:
@@ -298,7 +330,7 @@ assert.equal((launchHtml.match(/data-rhythm-row=/g)||[]).length,24);
 assert(launchHtml.includes('小订转大 9,999')&&launchHtml.includes('直接大定 1 · 总计 10,000'));
 assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small segment cannot force a label outside the bar');
 '''
-        subprocess.run([node, "-e", self.rhythm_runtime() + checks], check=True, capture_output=True)
+        subprocess.run([node, "-"], input=(self.rhythm_runtime() + checks).encode("utf-8"), check=True, capture_output=True)
 
     def test_day_period_selector_uses_chronological_order(self):
         script = (ROOT / "templates" / "dashboard.js").read_text(encoding="utf-8")

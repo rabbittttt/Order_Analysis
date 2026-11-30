@@ -385,11 +385,11 @@ button {
 }
 
 .pos {
-  color:var(--cyan);
+  color:var(--positive);
 }
 
 .neg {
-  color:var(--rose);
+  color:var(--negative);
 }
 
 .funnel {
@@ -481,13 +481,13 @@ button {
 .rights {
   padding:15px;
   border-radius:9px;
-  background:linear-gradient(135deg,var(--primary-soft),#fff6eb);
-  border:1px solid #d5e6fa;
+  background:var(--surface-muted);
+  border:1px solid var(--line);
 }
 
 .rights strong {
   display:block;
-  color:var(--primary-strong);
+  color:var(--ink-2);
 }
 
 .rights p {
@@ -1874,12 +1874,15 @@ button:focus-visible,select:focus-visible,input:focus-visible {
 }
 
 .rank-grid-rise .rank-card li .rank-bar i {
-  background:#E2F0D9;
+  background:var(--chart-gain);
 }
 
 .rank-grid-drop .rank-card li .rank-bar i {
-  background:#F0C8C8;
+  background:var(--chart-loss);
 }
+
+.rank-grid-rise .rank-card .rank-rate {color:var(--positive)}
+.rank-grid-drop .rank-card .rank-rate {color:var(--negative)}
 
 .rank-card li .rank-rate {
   min-width:48px;
@@ -2350,7 +2353,8 @@ button:focus-visible,select:focus-visible,input:focus-visible {
   top:50%;
   transform:translate(-50%,-50%);
   z-index:1;
-  color:#334155;
+  color:#192437;
+  text-shadow:0 0 2px #fff,0 0 3px #fff;
   font-size:var(--font-caption);
   font-style:normal;
   font-weight:800;
@@ -3006,8 +3010,12 @@ button:focus-visible,select:focus-visible,input:focus-visible {
   --surface-hover:#f3f4f6;
   --positive:#14764a;
   --positive-soft:#eaf7ef;
-  --negative:#b72d59;
-  --negative-soft:#fcecf1;
+  --negative:#a44444;
+  --negative-soft:#fbeeee;
+  --chart-gain:#36AE78;
+  --chart-loss:#D76565;
+  --chart-blue-tint:#aec3fa;
+  --chart-heat-rgb:71,120,245;
 }
 html,body {font-family:var(--ui-font)}
 body {background-image:none;font-variant-numeric:tabular-nums}
