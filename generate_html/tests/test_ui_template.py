@@ -42,6 +42,12 @@ for(const name of names){
 const cards={订单:[{rank:1,label:'某车型',rate:.125}]};
 assert(renderRankCards(cards,'rise').includes('+12.5%'));
 assert(renderRankCards(cards,'drop').includes('−12.5%'));
+const topCards={问界:Array.from({length:7},(_,index)=>({rank:index+1,label:'选配'+(index+1)}))};
+const topFive=renderRankCards(topCards,'',5);
+assert(topFive.includes('问界 · TOP5'));
+assert.equal((topFive.match(/<li>/g)||[]).length,5);
+assert(!topFive.includes('选配6'));
+assert(renderRankCards({问界:topCards.问界.slice(0,3)},'',5).includes('问界 · TOP3'));
 """
         subprocess.run([shutil.which("node"), "-e", palette + channels + donut + ranks + checks], check=True, capture_output=True)
 
