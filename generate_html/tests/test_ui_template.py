@@ -256,10 +256,11 @@ for(const width of [320,768,1440,1920]){
  assert(!html.includes('rhythm-label-background')&&!html.includes('rhythm-grid-line'));
 }
 const smallDays=renderSmallOrderRhythm(['2026-10-01','2026-10-03'].map(period=>({period,stage_start:'2026-10-01',orders:5,retained:5,cancel:0})));
-assert.match(smallDays,/>2026-10-01<\/tspan>[^<]*<tspan[^>]*>D1<\/tspan>/);
-assert.match(smallDays,/>2026-10-03<\/tspan>[^<]*<tspan[^>]*>D3<\/tspan>/);
+assert(smallDays.includes('<title>2026-10-01 · D1</title>'));
+assert.match(smallDays,/>10-01<\/tspan>[^<]*<tspan[^>]*>D1<\/tspan>/);
+assert.match(smallDays,/>10-03<\/tspan>[^<]*<tspan[^>]*>D3<\/tspan>/);
 const launchDays=renderLaunch({grain:'day',periods:['D4'],dates:['2026-10-09'],metrics:{'当日大定数量':[3],'当日小订转大数量':[1],'累计小订转化率':[.5]}});
-assert.equal((launchDays.match(/>2026-10-09<\/tspan>[^<]*<tspan[^>]*>D4<\/tspan>/g)||[]).length,2);
+assert.equal((launchDays.match(/>10-09<\/tspan>[^<]*<tspan[^>]*>D4<\/tspan>/g)||[]).length,2);
 assert.equal(JSON.stringify(spec),before);
 assert.equal(rhythmAxisText('D1'),'D1');assert.equal(rhythmAxisText('23时'),'23时');
 const larger=rhythmLabelBox('12345',50,50,10),smaller=rhythmLabelBox('12345',50,50,9);

@@ -125,13 +125,14 @@
       const start=smallOrder&&(rhythmDateKey(row.stageStart)||firstDate);
       const offset=date&&start?(Date.parse(date)-Date.parse(start))/86400000:null;
       const stage=offset!==null&&offset>=0?'D'+(offset+1):row.stage||'';
-      return {date,stage,label};
+      return {date:date.slice(5),fullDate:date,stage,label};
     });
   };
-  const rhythmAxisWidth=meta=>Math.max(rhythmTextWidth(meta.date||meta.label,9),meta.stage?rhythmTextWidth(meta.stage,9):0);
+  const RHYTHM_AXIS_FONT_SIZE=RHYTHM_LAYOUT.fontSize,RHYTHM_AXIS_GAP=12;
+  const rhythmAxisWidth=meta=>Math.max(rhythmTextWidth(meta.date||meta.label,RHYTHM_AXIS_FONT_SIZE),meta.stage?rhythmTextWidth(meta.stage,RHYTHM_AXIS_FONT_SIZE):0);
   const rhythmAxisBox=(meta,x,top,bottom)=>({left:x-rhythmAxisWidth(meta)/2-2,right:x+rhythmAxisWidth(meta)/2+2,top,bottom});
   const rhythmAxisMarkup=(meta,x,singleY,dateY,stageY)=>{
-    const title=esc(meta.date&&meta.stage?meta.date+' · '+meta.stage:meta.date||meta.stage||meta.label),single=meta.date||meta.stage||meta.label;
+    const title=esc(meta.date&&meta.stage?meta.fullDate+' · '+meta.stage:meta.fullDate||meta.stage||meta.label),single=meta.date||meta.stage||meta.label;
     if(!meta.date||!meta.stage)return `<text class="rhythm-axis-label" x="${x}" y="${singleY}" text-anchor="middle">${esc(single)}<title>${title}</title></text>`;
     return `<text class="rhythm-axis-label" x="${x}" y="${dateY}" text-anchor="middle"><title>${title}</title><tspan class="rhythm-axis-date" x="${x}" y="${dateY}">${esc(meta.date)}</tspan><tspan class="rhythm-axis-stage" x="${x}" y="${stageY}">${esc(meta.stage)}</tspan></text>`;
   };
@@ -164,7 +165,8 @@
     return null;
   }
   function renderRhythmSvg(spec,availableWidth){
-    const rows=spec.rows||[],complete=spec.kind==='cancel-day',axisMeta=rhythmAxisMeta(rows,spec.kind),axisWidth=Math.max(0,...axisMeta.map(rhythmAxisWidth)),labelWidths=rows.flatMap(row=>[rhythmTextWidth(rhythmKnown(row.total)?fmt(row.total):'—',complete?RHYTHM_LAYOUT.fontSize:RHYTHM_LAYOUT.minFontSize),...(complete?(spec.lines||[]).filter(line=>rhythmKnown(row.rates?.[line.key])).map(line=>rhythmTextWidth((row.rates[line.key]*100).toFixed(line.digits??1)+'%')):[])]),geometry=rhythmGeometry(rows.length,availableWidth,Math.max(axisWidth,...labelWidths)),{width,height,left,right,bottom,plotHeight,step,barWidth}=geometry;
+    const rows=spec.rows||[],complete=spec.kind==='cancel-day',axisMeta=rhythmAxisMeta(rows,spec.kind),axisWidth=Math.max(0,...axisMeta.map(rhythmAxisWidth)),labelWidths=rows.flatMap(row=>[rhythmTextWidth(rhythmKnown(row.total)?fmt(row.total):'—',complete?RHYTHM_LAYOUT.fontSize:RHYTHM_LAYOUT.minFontSize),...(complete?(spec.lines||[]).filter(line=>rhythmKnown(row.rates?.[line.key])).map(line=>rhythmTextWidth((row.rates[line.key]*100).toFixed(line.digits??1)+'%')):[])]),geometry=rhythmGeometry(rows.length,availableWidth,Math.max(axisWidth+RHYTHM_AXIS_GAP-8,...labelWidths)),{width,left,right,bottom,plotHeight,step,barWidth}=geometry;
+    const height=geometry.height+(axisMeta.some(meta=>meta.date&&meta.stage)?10:0);
     const x=index=>left+index*step+step/2,barY=value=>bottom-value/spec.maxValue*plotHeight,rateY=value=>bottom-Math.min(Math.max(value,0),1)*plotHeight;
     const series=spec.series||[],lines=spec.lines||[],occupied=[],labels=[],points=[],segments=[],barAreas=[];
     const lineData=lines.map(line=>{
@@ -227,17 +229,17 @@
       const color=label.kind==='line'?label.color:(barAreas.some(area=>rhythmBoxesOverlap(label.box,area,0))?'#102238':label.color);
       return `<text class="rhythm-value-label rhythm-${label.kind}-label" data-rhythm-label="${label.kind}" data-index="${label.index}"${label.pointY==null?'':` data-point-y="${label.pointY}" data-series="${esc(label.series)}"`} x="${label.x}" y="${label.y}" text-anchor="middle" style="font-size:${label.fontSize}px${color?`;fill:${color}`:''}">${esc(label.text)}</text>`;
     }).join('');
-    const axisStride=1,axisBoxes=[],axisIndices=[];
-    [0,rows.length-1,...rows.map((_,index)=>index).filter(index=>index%axisStride===0)].forEach(index=>{
-      if(!rows[index]||axisIndices.includes(index))return;const meta=axisMeta[index],dual=Boolean(meta.date&&meta.stage),box=rhythmAxisBox(meta,x(index),bottom+(dual?5:8),bottom+(dual?31:23));
+    const axisBoxes=[],axisIndices=[];
+    [0,rows.length-1,...rows.keys()].forEach(index=>{
+      if(!rows[index]||axisIndices.includes(index))return;const meta=axisMeta[index],dual=Boolean(meta.date&&meta.stage),box=rhythmAxisBox(meta,x(index),bottom+(dual?4:8),bottom+(dual?42:23));
       if(axisBoxes.some(other=>rhythmBoxesOverlap(box,other)))return;axisBoxes.push(box);axisIndices.push(index);
     });
-    const axis=axisIndices.sort((a,b)=>a-b).map(index=>{const meta=axisMeta[index],dual=Boolean(meta.date&&meta.stage);return rhythmAxisMarkup(meta,x(index),bottom+20,dual?bottom+11:bottom+20,dual?bottom+25:bottom+20)}).join('');
+    const axis=axisIndices.sort((a,b)=>a-b).map(index=>{return rhythmAxisMarkup(axisMeta[index],x(index),bottom+20,bottom+17,bottom+38)}).join('');
     return `<svg class="rhythm-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px" data-plot-left="${left}" data-plot-right="${right}" data-plot-height="${plotHeight}" role="img" aria-label="${esc(spec.title)}"><line aria-hidden="true" class="rhythm-axis-line" x1="${left}" y1="${bottom}" x2="${width-right}" y2="${bottom}"/>${bars}${curves}${labelLinks}${valueLabels}${axis}</svg>`;
   }
   function renderRhythmChart(spec){
     const legend=[...(spec.series||[]),...(spec.lines||[]).map(line=>({...line,line:true}))].map(item=>`<span><i${item.line?' class="line-key"':''} style="background:${item.color}"></i>${esc(item.label)}</span>`).join('');
-    return `<div class="rhythm-chart" data-rhythm-kind="${esc(spec.kind)}" data-rhythm-config="${esc(JSON.stringify(spec))}" style="--rhythm-frame-height:${RHYTHM_LAYOUT.frameHeight}px" role="region" tabindex="0" aria-label="${esc(spec.title)}，可横向滚动">${renderRhythmSvg(spec)}</div><div class="legend rhythm-legend">${legend}</div>`;
+    return `<div class="rhythm-chart" data-rhythm-kind="${esc(spec.kind)}" data-rhythm-config="${esc(JSON.stringify(spec))}" style="--rhythm-frame-height:${RHYTHM_LAYOUT.frameHeight+(spec.rows.some(row=>rhythmDateKey(row.date))?10:0)}px" role="region" tabindex="0" aria-label="${esc(spec.title)}，可横向滚动">${renderRhythmSvg(spec)}</div><div class="legend rhythm-legend">${legend}</div>`;
   }
   let rhythmObserver=null;
   function bindRhythmCharts(){
@@ -258,7 +260,7 @@
     if(!lines.length)return '';
     const series=lines.map(line=>({...line,points:rows.map((row,index)=>rhythmKnown(row.rates?.[line.key])?{index,value:row.rates[line.key],label:row.label}:null)})),known=series.flatMap(line=>line.points.filter(Boolean));
     const text=(value,line)=>(value*100).toFixed(line.digits??1)+'%',labelWidth=Math.max(0,...series.flatMap(line=>line.points.filter(Boolean).map(point=>rhythmTextWidth(text(point.value,line),10)))),axisMeta=rhythmAxisMeta(rows,'launch-rate'),axisWidth=Math.max(0,...axisMeta.map(rhythmAxisWidth));
-    const left=48,right=30,step=Math.max(40,labelWidth+12,axisWidth+12),width=left+right+Math.max(rows.length,1)*step,x=index=>left+index*step+step/2;
+    const left=48,right=30,step=Math.max(40,labelWidth+12,axisWidth+RHYTHM_AXIS_GAP),width=left+right+Math.max(rows.length,1)*step,x=index=>left+index*step+step/2;
     const min=known.length?Math.min(...known.map(point=>point.value)):0,max=known.length?Math.max(...known.map(point=>point.value)):1;
     const padding=max>min?(max-min)*.12:Math.max(Math.abs(max)*.1,.01),low=min>=0?Math.max(0,min-padding):min-padding,high=max<=1?Math.min(1,max+padding):max+padding;
     const rough=Math.max(high-low,.0001)/4,magnitude=10**Math.floor(Math.log10(rough)),tick=([1,2,5,10].find(value=>value>=rough/magnitude)||10)*magnitude;
@@ -282,8 +284,8 @@
     }).join('');
     const axisBoxes=[];
     const axis=[...new Set([0,rows.length-1,...rows.keys()])].map(index=>{
-      const meta=axisMeta[index],dual=Boolean(meta.date&&meta.stage),box=rhythmAxisBox(meta,x(index),dual?188:195,dual?217:213);if(axisBoxes.some(other=>rhythmBoxesOverlap(box,other)))return '';axisBoxes.push(box);
-      return rhythmAxisMarkup(meta,x(index),210,dual?198:210,dual?214:210);
+      const meta=axisMeta[index],dual=Boolean(meta.date&&meta.stage),box=rhythmAxisBox(meta,x(index),dual?185:195,dual?220:213);if(axisBoxes.some(other=>rhythmBoxesOverlap(box,other)))return '';axisBoxes.push(box);
+      return rhythmAxisMarkup(meta,x(index),210,dual?195:210,dual?216:210);
     }).join('');
     return `<section class="launch-rate-trends" aria-label="累计比例趋势"><div class="launch-rate-history" tabindex="0" role="region" aria-label="累计比例趋势，可横向滚动"><svg width="${width}" height="224" viewBox="0 0 ${width} 224" style="width:${width}px;height:224px" data-rate-min="${axisMin}" data-rate-max="${axisMax}" role="img" aria-label="${esc(lines.map(line=>line.label).join('、'))}，共享百分比范围${axisText(axisMin)}至${axisText(axisMax)}"><line class="rhythm-axis-line" x1="${left}" y1="170" x2="${width-right}" y2="170"/>${bounds}${curves}${axis}</svg></div><div class="legend rhythm-legend">${legend}</div></section>`;
   }
