@@ -45,6 +45,36 @@ assert(renderRankCards(cards,'drop').includes('−12.5%'));
 """
         subprocess.run([shutil.which("node"), "-e", palette + channels + donut + ranks + checks], check=True, capture_output=True)
 
+    @unittest.skipUnless(shutil.which("node"), "Node unavailable")
+    def test_structure_bars_share_one_stable_color_per_option_group(self):
+        script = (ROOT / "templates/dashboard.js").read_text(encoding="utf-8")
+        palette = script[script.index("  const displayText ="):script.index("  const moduleIcons")]
+        share = script[script.index("  function shareValue("):script.index("  function renderBars(")]
+        cards = script[script.index("  function renderStructureCards("):script.index("  function renderFunnel(")]
+        checks = r"""
+const assert=require('node:assert/strict');
+const names=['动力','电池包','版本','外观','内饰','轮毂','门店类型','地理区域','新增维度'];
+function readColors(order,labels){
+  const groups=order.map(name=>({name,rows:labels.map((label,i)=>({label,share:i?.4:.6}))}));
+  const html=renderStructureCards(groups);
+  const byName=new Map();
+  for(const [,name,body] of html.matchAll(/<h3>([^<]+)<\/h3>([\s\S]*?)<\/section>/g)){
+    const fills=[...body.matchAll(/background:(#[0-9A-Fa-f]{6})/g)].map(match=>match[1]);
+    assert.equal(fills.length,labels.length);
+    assert.equal(new Set(fills).size,1);
+    byName.set(name,fills[0]);
+  }
+  assert.equal(byName.size,order.length);
+  return byName;
+}
+const initial=readColors(names,['配置甲','配置乙']);
+assert.equal(new Set(names.slice(0,8).map(name=>initial.get(name))).size,8);
+const changed=readColors([...names].reverse(),['新配置','配置乙','配置甲']);
+assert.deepEqual(changed,initial);
+"""
+        subprocess.run([shutil.which("node"), "-"], input=(palette + share + cards + checks).encode("utf-8"),
+                       check=True, capture_output=True)
+
     def test_trend_annotations_use_compact_markers_with_complete_details(self):
         node = shutil.which('node')
         if not node:

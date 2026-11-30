@@ -115,6 +115,7 @@
   }
   const pieColor=categoryScale(["问界","智界","享界","尊界","尚界"]);
   const optionSeriesColor=categoryScale();
+  const structureColor=categoryScale(["动力","电池包","版本","外观","内饰","轮毂","门店类型","地理区域"]);
   const feeBandColor=categoryScale(["免费","0-5000","5000-10000","10000-15000","15000-以上"]);
   const moduleIcons = {
     overview:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
@@ -1190,7 +1191,17 @@
     const legend=source.map(row=>{const percent=row.value/total*100,count=Number.isFinite(Number(row.count))?` · ${fmt(Number(row.count))}单`:'';return `<div class="pie-legend-row"><span><i style="background:${seriesColor(row.label)}"></i><b title="${esc(row.label)}">${esc(row.label)}</b></span><strong>${percent.toFixed(1)}%${count}</strong></div>`}).join('');
     return `<div class="pie-chart"><div class="pie-visual"><svg viewBox="0 0 200 200" role="img" aria-label="占比圆环图"><circle class="pie-track" cx="100" cy="100" r="${radius}"/><g transform="rotate(-90 100 100)">${slices}</g><g class="pie-slice-labels">${sliceLabels}</g><text class="pie-total" x="100" y="96" text-anchor="middle">${totalCount!=null?fmt(totalCount):`${total.toFixed(1)}%`}</text><text class="pie-total-label" x="100" y="113" text-anchor="middle">${totalCount!=null?'合计':'占比'}</text></svg></div><div class="pie-legend">${legend}</div></div>`;
   }
-  function renderStructureCards(groups){return `<div class="structure-grid">${groups.map(group=>`<section class="structure-card"><h3>${esc(group.name)}</h3><div class="bars">${group.rows.map(row=>{const value=shareValue(row),change=Number(row.change||0)*100,color=optionSeriesColor(optionColorKey(row.label));return `<div class="bar-row"><label>${esc(row.label)}<span class="change ${change>=0?"pos":"neg"}">${change>=0?"+":""}${change.toFixed(1)}%</span></label><div class="track"><div class="fill" style="width:${Math.min(value,100)}%;background:${color}"></div></div><b>${value.toFixed(1)}%</b></div>`}).join("")}</div></section>`).join("")}</div>`}
+  function renderStructureCards(groups){
+    const cards=groups.map(group=>{
+      const color=structureColor(group.name);
+      const rows=group.rows.map(row=>{
+        const value=shareValue(row),change=Number(row.change||0)*100;
+        return `<div class="bar-row"><label>${esc(row.label)}<span class="change ${change>=0?"pos":"neg"}">${change>=0?"+":""}${change.toFixed(1)}%</span></label><div class="track"><div class="fill" style="width:${Math.min(value,100)}%;background:${color}"></div></div><b>${value.toFixed(1)}%</b></div>`;
+      }).join("");
+      return `<section class="structure-card"><h3>${esc(group.name)}</h3><div class="bars">${rows}</div></section>`;
+    });
+    return `<div class="structure-grid">${cards.join("")}</div>`;
+  }
   function renderFunnel(stages){
     const rate=value=>Number.isFinite(value)?`${(value*100).toFixed(1)}%`:'—',quantity=value=>Number.isFinite(value)?fmt(value):'—';
     return `<div class="funnel"><div class="funnel-row head"><span>阶段</span><span>规模</span><span>数量</span><span>总占比</span><span>阶段转化</span><span>流失</span></div>${stages.map(stage=>`<div class="funnel-row"><span>${esc(stage.label)}</span><div class="funnel-track">${Number.isFinite(stage.total_rate)?`<div class="funnel-fill" style="width:${Math.max(stage.total_rate*100,1)}%;background:var(--chart-blue-tint)">${rate(stage.total_rate)}</div>`:'<span title="数据缺失或分母为0">—</span>'}</div><b>${quantity(stage.value)}</b><b>${rate(stage.total_rate)}</b><b>${rate(stage.stage_rate)}</b><b>${quantity(stage.loss)}</b></div>`).join("")}</div>`}
