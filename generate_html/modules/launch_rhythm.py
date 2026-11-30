@@ -208,8 +208,8 @@ class LaunchRhythmModule:
         direct_share_numerator, direct_share_denominator = (
             cumulative_pairs[pair_index] if pair_index is not None else (None, None))
 
-        date_labels = [_date_label(sheet.cell(2, col)) for col in period_columns]
-        date_labels = [label for label in date_labels if label]
+        dates = [_date_label(sheet.cell(2, col)) for col in period_columns]
+        date_labels = [label for label in dates if label]
         start_date = date_labels[0] if date_labels else ""
         end_date = date_labels[-1] if date_labels else periods[-1]
 
@@ -239,7 +239,7 @@ class LaunchRhythmModule:
                     "%", "累计直接大定 ÷ 累计总大定", "blue"),
             ],
             "sections": [
-                section("launch_composite", f"{campaign_label or f'第{phase_number}期'} · 首销订单来源" if show_phase else "首销订单来源", {"periods": periods, "metrics": metrics, "grain": grain}, f"{start_date or '日期缺失'} 至 {end_date or '日期缺失'} · {source_note}" if show_phase else source_note, source=source),
+                section("launch_composite", f"{campaign_label or f'第{phase_number}期'} · 首销订单来源" if show_phase else "首销订单来源", {"periods": periods, "dates": dates, "metrics": metrics, "grain": grain}, f"{start_date or '日期缺失'} 至 {end_date or '日期缺失'} · {source_note}" if show_phase else source_note, source=source),
                 section("matrix", f"{campaign_label or f'第{phase_number}期'} · 完整指标" if show_phase else "首销期完整指标", table(["首销指标", *periods], matrix_rows), f"全部 {len(metrics)} 项指标 × {len(periods)} 个周期", source=source),
             ],
         }
@@ -261,7 +261,7 @@ class LaunchRhythmModule:
             "small": cumulative_small, "small_rate": cumulative_small_rate,
             "small_base": cumulative_small_base, "direct": cumulative_direct, "direct_share": direct_share,
             "direct_share_numerator": direct_share_numerator, "direct_share_denominator": direct_share_denominator,
-            "page": page, "metrics": metrics, "periods": periods, "grain": grain,
+            "page": page, "metrics": metrics, "periods": periods, "dates": dates, "grain": grain,
             "source": source, "sources": phase_sources,
         }
 
@@ -303,7 +303,7 @@ class LaunchRhythmModule:
         for phase in phases:
             sections.append(section(
                 "launch_composite", (phase.get("campaign_label") or f"第{phase['phase']}期") + " · 首销订单来源",
-                {"periods": phase["periods"], "metrics": phase["metrics"], "grain": phase["grain"]},
+                {"periods": phase["periods"], "dates": phase["dates"], "metrics": phase["metrics"], "grain": phase["grain"]},
                 f"{phase['start_date'] or '日期缺失'} 至 {phase['end_date'] or '日期缺失'} · {'当周' if phase['grain'] == 'week' else '当日'}来源，数量不累计，比例仍累计 · 与其他期次断开显示",
                 source=phase["source"],
             ))

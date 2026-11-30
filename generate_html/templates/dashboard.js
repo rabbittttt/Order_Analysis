@@ -111,6 +111,30 @@
   const rhythmTextWidth=(text,fontSize=RHYTHM_LAYOUT.fontSize)=>Array.from(String(text)).reduce((width,char)=>width+(char.charCodeAt(0)>255?fontSize:fontSize*.62),0);
   const rhythmLabelBox=(text,x,y,fontSize=RHYTHM_LAYOUT.fontSize)=>({left:x-rhythmTextWidth(text,fontSize)/2-2,right:x+rhythmTextWidth(text,fontSize)/2+2,top:y-fontSize-2,bottom:y+3});
   const rhythmAxisText=text=>String(text).replace(/^\d{4}-(\d{2})-(\d{2})$/, '$1-$2');
+  const rhythmDateKey=value=>{
+    const match=String(value??'').trim().match(/^(\d{4}-\d{2}-\d{2})/);if(!match)return '';
+    const date=match[1],parsed=Date.parse(date+'T00:00:00Z');
+    return Number.isFinite(parsed)&&new Date(parsed).toISOString().slice(0,10)===date?date:'';
+  };
+  const rhythmAxisMeta=(rows,kind)=>{
+    const dates=rows.map(row=>rhythmDateKey(row.date));
+    const smallOrder=kind==='small-day'||kind==='cancel-day';
+    const firstDate=smallOrder?dates.filter(Boolean).sort()[0]:'';
+    return rows.map((row,index)=>{
+      const date=dates[index],label=rhythmAxisText(row.label);
+      const start=smallOrder&&(rhythmDateKey(row.stageStart)||firstDate);
+      const offset=date&&start?(Date.parse(date)-Date.parse(start))/86400000:null;
+      const stage=offset!==null&&offset>=0?'D'+(offset+1):row.stage||'';
+      return {date,stage,label};
+    });
+  };
+  const rhythmAxisWidth=meta=>Math.max(rhythmTextWidth(meta.date||meta.label,9),meta.stage?rhythmTextWidth(meta.stage,9):0);
+  const rhythmAxisBox=(meta,x,top,bottom)=>({left:x-rhythmAxisWidth(meta)/2-2,right:x+rhythmAxisWidth(meta)/2+2,top,bottom});
+  const rhythmAxisMarkup=(meta,x,singleY,dateY,stageY)=>{
+    const title=esc(meta.date&&meta.stage?meta.date+' · '+meta.stage:meta.date||meta.stage||meta.label),single=meta.date||meta.stage||meta.label;
+    if(!meta.date||!meta.stage)return `<text class="rhythm-axis-label" x="${x}" y="${singleY}" text-anchor="middle">${esc(single)}<title>${title}</title></text>`;
+    return `<text class="rhythm-axis-label" x="${x}" y="${dateY}" text-anchor="middle"><title>${title}</title><tspan class="rhythm-axis-date" x="${x}" y="${dateY}">${esc(meta.date)}</tspan><tspan class="rhythm-axis-stage" x="${x}" y="${stageY}">${esc(meta.stage)}</tspan></text>`;
+  };
   const rhythmBoxesOverlap=(a,b,gap=2)=>a.left<b.right+gap&&a.right>b.left-gap&&a.top<b.bottom+gap&&a.bottom>b.top-gap;
   function rhythmLabelClear(box,occupied,points,segments){
     if(occupied.some(other=>rhythmBoxesOverlap(box,other))||points.some(point=>rhythmBoxesOverlap(box,{left:point.x-4,right:point.x+4,top:point.y-4,bottom:point.y+4},1)))return false;
@@ -140,7 +164,7 @@
     return null;
   }
   function renderRhythmSvg(spec,availableWidth){
-    const rows=spec.rows||[],complete=spec.kind==='cancel-day',labelWidths=rows.flatMap(row=>[rhythmTextWidth(rhythmKnown(row.total)?fmt(row.total):'—',complete?RHYTHM_LAYOUT.fontSize:RHYTHM_LAYOUT.minFontSize),...(complete?(spec.lines||[]).filter(line=>rhythmKnown(row.rates?.[line.key])).map(line=>rhythmTextWidth((row.rates[line.key]*100).toFixed(line.digits??1)+'%')):[])]),geometry=rhythmGeometry(rows.length,availableWidth,Math.max(0,...labelWidths)),{width,height,left,right,bottom,plotHeight,step,barWidth}=geometry;
+    const rows=spec.rows||[],complete=spec.kind==='cancel-day',axisMeta=rhythmAxisMeta(rows,spec.kind),axisWidth=Math.max(0,...axisMeta.map(rhythmAxisWidth)),labelWidths=rows.flatMap(row=>[rhythmTextWidth(rhythmKnown(row.total)?fmt(row.total):'—',complete?RHYTHM_LAYOUT.fontSize:RHYTHM_LAYOUT.minFontSize),...(complete?(spec.lines||[]).filter(line=>rhythmKnown(row.rates?.[line.key])).map(line=>rhythmTextWidth((row.rates[line.key]*100).toFixed(line.digits??1)+'%')):[])]),geometry=rhythmGeometry(rows.length,availableWidth,Math.max(axisWidth,...labelWidths)),{width,height,left,right,bottom,plotHeight,step,barWidth}=geometry;
     const x=index=>left+index*step+step/2,barY=value=>bottom-value/spec.maxValue*plotHeight,rateY=value=>bottom-Math.min(Math.max(value,0),1)*plotHeight;
     const series=spec.series||[],lines=spec.lines||[],occupied=[],labels=[],points=[],segments=[],barAreas=[];
     const lineData=lines.map(line=>{
@@ -203,12 +227,12 @@
       const color=label.kind==='line'?label.color:(barAreas.some(area=>rhythmBoxesOverlap(label.box,area,0))?'#102238':label.color);
       return `<text class="rhythm-value-label rhythm-${label.kind}-label" data-rhythm-label="${label.kind}" data-index="${label.index}"${label.pointY==null?'':` data-point-y="${label.pointY}" data-series="${esc(label.series)}"`} x="${label.x}" y="${label.y}" text-anchor="middle" style="font-size:${label.fontSize}px${color?`;fill:${color}`:''}">${esc(label.text)}</text>`;
     }).join('');
-    const axisStride=Math.max(1,Math.ceil((Math.max(...rows.map(row=>rhythmTextWidth(rhythmAxisText(row.label),9)),0)+10)/step)),axisBoxes=[],axisIndices=[];
+    const axisStride=1,axisBoxes=[],axisIndices=[];
     [0,rows.length-1,...rows.map((_,index)=>index).filter(index=>index%axisStride===0)].forEach(index=>{
-      if(!rows[index]||axisIndices.includes(index))return;const box=rhythmLabelBox(rhythmAxisText(rows[index].label),x(index),bottom+20,9);
+      if(!rows[index]||axisIndices.includes(index))return;const meta=axisMeta[index],dual=Boolean(meta.date&&meta.stage),box=rhythmAxisBox(meta,x(index),bottom+(dual?5:8),bottom+(dual?31:23));
       if(axisBoxes.some(other=>rhythmBoxesOverlap(box,other)))return;axisBoxes.push(box);axisIndices.push(index);
     });
-    const axis=axisIndices.sort((a,b)=>a-b).map(index=>`<text class="rhythm-axis-label" x="${x(index)}" y="${bottom+20}" text-anchor="middle">${esc(rhythmAxisText(rows[index].label))}<title>${esc(rows[index].label)}</title></text>`).join('');
+    const axis=axisIndices.sort((a,b)=>a-b).map(index=>{const meta=axisMeta[index],dual=Boolean(meta.date&&meta.stage);return rhythmAxisMarkup(meta,x(index),bottom+20,dual?bottom+11:bottom+20,dual?bottom+25:bottom+20)}).join('');
     return `<svg class="rhythm-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px" data-plot-left="${left}" data-plot-right="${right}" data-plot-height="${plotHeight}" role="img" aria-label="${esc(spec.title)}"><line aria-hidden="true" class="rhythm-axis-line" x1="${left}" y1="${bottom}" x2="${width-right}" y2="${bottom}"/>${bars}${curves}${labelLinks}${valueLabels}${axis}</svg>`;
   }
   function renderRhythmChart(spec){
@@ -233,8 +257,8 @@
   function renderLaunchRateTrends(rows,lines){
     if(!lines.length)return '';
     const series=lines.map(line=>({...line,points:rows.map((row,index)=>rhythmKnown(row.rates?.[line.key])?{index,value:row.rates[line.key],label:row.label}:null)})),known=series.flatMap(line=>line.points.filter(Boolean));
-    const text=(value,line)=>(value*100).toFixed(line.digits??1)+'%',labelWidth=Math.max(0,...series.flatMap(line=>line.points.filter(Boolean).map(point=>rhythmTextWidth(text(point.value,line),10))));
-    const left=48,right=30,step=Math.max(40,labelWidth+12),width=left+right+Math.max(rows.length,1)*step,x=index=>left+index*step+step/2;
+    const text=(value,line)=>(value*100).toFixed(line.digits??1)+'%',labelWidth=Math.max(0,...series.flatMap(line=>line.points.filter(Boolean).map(point=>rhythmTextWidth(text(point.value,line),10)))),axisMeta=rhythmAxisMeta(rows,'launch-rate'),axisWidth=Math.max(0,...axisMeta.map(rhythmAxisWidth));
+    const left=48,right=30,step=Math.max(40,labelWidth+12,axisWidth+12),width=left+right+Math.max(rows.length,1)*step,x=index=>left+index*step+step/2;
     const min=known.length?Math.min(...known.map(point=>point.value)):0,max=known.length?Math.max(...known.map(point=>point.value)):1;
     const padding=max>min?(max-min)*.12:Math.max(Math.abs(max)*.1,.01),low=min>=0?Math.max(0,min-padding):min-padding,high=max<=1?Math.min(1,max+padding):max+padding;
     const rough=Math.max(high-low,.0001)/4,magnitude=10**Math.floor(Math.log10(rough)),tick=([1,2,5,10].find(value=>value>=rough/magnitude)||10)*magnitude;
@@ -256,10 +280,10 @@
       const labels=values.map(point=>`<text class="launch-rate-value" data-launch-rate-label="${esc(line.key)}" data-index="${point.index}" data-point-y="${y(point.value)}" x="${x(point.index)}" y="${labelY.get(line.key+'|'+point.index)}" text-anchor="middle">${text(point.value,line)}</text>`).join('');
       return `<g data-launch-rate="${esc(line.key)}" style="--rate-color:${line.color}"><path data-launch-rate-line="${esc(line.key)}" d="${path}" fill="none"/>${dots}${labels}</g>`;
     }).join('');
-    const stride=Math.max(1,Math.ceil((Math.max(0,...rows.map(row=>rhythmTextWidth(rhythmAxisText(row.label),9)))+10)/step)),axisBoxes=[];
-    const axis=[...new Set([0,rows.length-1,...rows.map((_,index)=>index).filter(index=>index%stride===0)])].map(index=>{
-      const value=rhythmAxisText(rows[index].label),box=rhythmLabelBox(value,x(index),210,9);if(axisBoxes.some(other=>rhythmBoxesOverlap(box,other)))return '';axisBoxes.push(box);
-      return `<text class="rhythm-axis-label" x="${x(index)}" y="210" text-anchor="middle">${esc(value)}<title>${esc(rows[index].label)}</title></text>`;
+    const axisBoxes=[];
+    const axis=[...new Set([0,rows.length-1,...rows.keys()])].map(index=>{
+      const meta=axisMeta[index],dual=Boolean(meta.date&&meta.stage),box=rhythmAxisBox(meta,x(index),dual?188:195,dual?217:213);if(axisBoxes.some(other=>rhythmBoxesOverlap(box,other)))return '';axisBoxes.push(box);
+      return rhythmAxisMarkup(meta,x(index),210,dual?198:210,dual?214:210);
     }).join('');
     return `<section class="launch-rate-trends" aria-label="累计比例趋势"><div class="launch-rate-history" tabindex="0" role="region" aria-label="累计比例趋势，可横向滚动"><svg width="${width}" height="224" viewBox="0 0 ${width} 224" style="width:${width}px;height:224px" data-rate-min="${axisMin}" data-rate-max="${axisMax}" role="img" aria-label="${esc(lines.map(line=>line.label).join('、'))}，共享百分比范围${axisText(axisMin)}至${axisText(axisMax)}"><line class="rhythm-axis-line" x1="${left}" y1="170" x2="${width-right}" y2="170"/>${bounds}${curves}${axis}</svg></div><div class="legend rhythm-legend">${legend}</div></section>`;
   }
@@ -1167,7 +1191,7 @@
     const smallRate=metrics["累计小订转化率"]||metrics["累计小转大率"]||null,bigRate=metrics["累计直接大定占比"]||null;
     const rows=periods.map((label,index)=>{
       const total=known(small[index])&&known(direct[index])?small[index]+direct[index]:null;
-      return {label,total,values:{small:small[index],direct:direct[index]},rates:{smallRate:smallRate?.[index],bigRate:bigRate?.[index]},tooltip:known(total)?`${label} · ${unit}直接大定 ${fmt(direct[index])} · ${unit}小订转大 ${fmt(small[index])} · 来源合计 ${fmt(total)}`:`${label} · ${unit}来源数据尚未更新或不完整，不按0绘制`};
+      return {label,date:data.grain==='week'?'':data.dates?.[index],stage:/^D\d+$/i.test(label)?label:'',total,values:{small:small[index],direct:direct[index]},rates:{smallRate:smallRate?.[index],bigRate:bigRate?.[index]},tooltip:known(total)?`${label} · ${unit}直接大定 ${fmt(direct[index])} · ${unit}小订转大 ${fmt(small[index])} · 来源合计 ${fmt(total)}`:`${label} · ${unit}来源数据尚未更新或不完整，不按0绘制`};
     });
     const lines=[];
     if(Array.isArray(smallRate)&&smallRate.length)lines.push({key:'smallRate',label:'累计小转大率（累计小转大÷总小订）',color:'#A65300',textColor:'#A65300',digits:1});
@@ -1178,7 +1202,7 @@
     if(!rows?.length)return '<div class="empty-image">暂无小订期节奏数据</div>';
     const data=rows.map(row=>{
       const total=Math.max(Number(row.orders||0),0),retained=Math.max(Number(row.retained||0),0),cancel=Math.max(Number(row.cancel||0),0),retention=Number(row.retention_rate||0);
-      return {label:row.period,total,values:{retained,cancel},rates:{retention},tooltip:`${row.period} · 订单 ${fmt(total)} · 留存小订 ${fmt(retained)} · 退订 ${fmt(cancel)} · 留存率 ${(retention*100).toFixed(0)}%`};
+      return {label:row.period,date:row.period,stageStart:row.stage_start,total,values:{retained,cancel},rates:{retention},tooltip:`${row.period} · 订单 ${fmt(total)} · 留存小订 ${fmt(retained)} · 退订 ${fmt(cancel)} · 留存率 ${(retention*100).toFixed(0)}%`};
     });
     return renderRhythmChart({kind:'small-day',title:'小订期间订单、留存、退订与留存率趋势',rows:data,maxValue:chartMax(rows.flatMap(row=>[row.orders,row.retained,row.cancel])),series:[{key:'retained',label:'留存小订',color:rhythmColors.green},{key:'cancel',label:'退订',color:rhythmColors.coral}],lines:[{key:'retention',label:'留存率',color:'#0070C0',textColor:'#075fa8',digits:0}]});
   }
@@ -1188,7 +1212,7 @@
     const data=rows.map(row=>{
       const small=Math.max(Number(row.daily||0),0),big=Math.max(Number(row.big_daily||0),0),small_rate=row.small_rate==null||row.small_rate===''?null:Number(row.small_rate),big_rate=row.big_rate==null||row.big_rate===''?null:Number(row.big_rate);
       const rateText=value=>rhythmKnown(value)?(value*100).toFixed(1)+'%':'—';
-      return {label:row.period,total:small+big,values:{small,big},rates:{small_rate,big_rate},tooltip:`${row.period} · 当日小订退 ${fmt(small)} · 当日大定退 ${fmt(big)} · 退订合计 ${fmt(small+big)} · 小订退率 ${rateText(small_rate)} · 大定退率 ${rateText(big_rate)}`};
+      return {label:row.period,date:row.period,stageStart:row.stage_start,total:small+big,values:{small,big},rates:{small_rate,big_rate},tooltip:`${row.period} · 当日小订退 ${fmt(small)} · 当日大定退 ${fmt(big)} · 退订合计 ${fmt(small+big)} · 小订退率 ${rateText(small_rate)} · 大定退率 ${rateText(big_rate)}`};
     });
     return renderRhythmChart({kind:'cancel-day',title:'日度退订与退订率趋势',rows:data,maxValue:chartMax(rows.map(row=>Number(row.daily||0)+Number(row.big_daily||0))),series:[{key:'small',label:'当日小订退',color:rhythmColors.coral},{key:'big',label:'当日大定退',color:rhythmColors.orange}],lines:[{key:'small_rate',label:'累计小订退率',color:'#0070C0',textColor:'#075fa8',digits:1},{key:'big_rate',label:'大定退率',color:rhythmColors.purple,textColor:'#6930bd',digits:1}]});
   }

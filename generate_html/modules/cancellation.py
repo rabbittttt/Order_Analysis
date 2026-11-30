@@ -296,6 +296,13 @@ class CancellationModule:
                        and sum(str(r.get("小订开始日期") or "").split(" ")[0] <= _campaign_day(p) <= str(r.get("小订结束日期") or "").split(" ")[0] for r in peers) == 1]
         if not periods:
             periods = list(hourly_by_period)
+        campaign = window or next((record for record in generation_records(store.input_dir)
+                                   if model_key(record["代际名"]) == model_key(subject.name)
+                                   and record.get("小订开始日期")), {})
+        stage_start = _campaign_day(campaign.get("小订开始日期")) or min(
+            (day for period in periods if (day := _campaign_day(period))), default="")
+        for row in daily_rows:
+            row["stage_start"] = stage_start
         rhythm_rows = []
         for period in periods:
             metrics = parsed.get(period, {}).get("metrics", {})
@@ -307,6 +314,7 @@ class CancellationModule:
             retained = max(orders - cancel, 0)
             rhythm_rows.append({
                 "period": period,
+                "stage_start": stage_start,
                 "orders": orders,
                 "retained": retained,
                 "cancel": cancel,
