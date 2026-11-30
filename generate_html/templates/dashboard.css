@@ -3203,6 +3203,9 @@ body {
   overflow-wrap:anywhere;
 }
 .trend-annotation-tooltip:focus-visible {outline:2px solid var(--primary);outline-offset:2px}
+.trend-annotation-tooltip dl {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 18px;margin:6px 0 0;white-space:normal}
+.trend-annotation-tooltip dd {margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.rhythm-day-hit:focus-visible {outline:none;stroke:var(--primary);stroke-width:1px}
 @media (max-width:640px) {
   .trend-annotation-actions .trend-annotation-button,.trend-annotation-actions .panel-source {font-size:var(--font-caption);padding-inline:8px}
 }

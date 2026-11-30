@@ -161,10 +161,10 @@ for(const missing of [{'累计直接大定数量':[100],'累计小订转大数�
 const week=renderLaunch({periods:['W1','W2','W3'],metrics,grain:'week'});
 assert(week.includes('当周直接大定'));assert(!week.includes('当日'));assert(!week.includes('累计直接大定</span>'));
 const rates=renderLaunch({periods:['D1','D2'],metrics:{'当日小订转大数量':[10,10],'当日直接大定数量':[30,20],'累计小订转化率':[.1,.2],'累计直接大定占比':[.75,50/70],'累计直接大定进度':[.6,1]}});
-assert(rates.includes('>20.0%</text>'));assert(rates.includes('71.4%'));assert(!rates.includes('100.0%'));
+assert(rates.includes('>20.0%</text>'));assert(rates.includes('71.4%'));assert(!rates.includes('>100.0%</text>'));assert(rates.includes('累计直接大定进度\t100.0%'));
 assert(rates.includes('D2 · 当日直接大定 20 · 当日小订转大 10 · 来源合计 30'));
 '''
-        subprocess.run([node, '-e', self.rhythm_runtime() + checks], check=True, capture_output=True)
+        subprocess.run([node, '-'], input=(self.rhythm_runtime() + checks).encode('utf-8'), check=True, capture_output=True)
 
     def test_rhythm_charts_use_shared_compact_presentation(self):
         script = (ROOT / "templates/dashboard.js").read_text(encoding="utf-8")
@@ -224,7 +224,7 @@ assert.equal((rounded.match(/>0.0%<\/text>/g)||[]).length,1,'a nonzero value rou
 const other=renderSmallOrderRhythm([{period:'D1',orders:10,retained:0,cancel:10,retention_rate:0}]);
 assert.equal((other.match(/data-rhythm-label="line"/g)||[]).length,1,'other rhythm charts retain their zero labels');
 '''
-        subprocess.run([node, '-e', self.rhythm_runtime() + checks], check=True, capture_output=True)
+        subprocess.run([node, '-'], input=(self.rhythm_runtime() + checks).encode('utf-8'), check=True, capture_output=True)
 
     def test_rhythm_line_labels_keep_series_colors_over_bars(self):
         node = shutil.which('node')
@@ -239,7 +239,7 @@ assert(lineLabel.includes('data-series="rate"'));
 assert(lineLabel.includes('fill:#00B578'),'line label must use its series color');
 assert(!lineLabel.includes('fill:#102238'),'bar overlap must not neutralize line label color');
 '''
-        subprocess.run([node, '-e', self.rhythm_runtime() + checks], check=True, capture_output=True)
+        subprocess.run([node, '-'], input=(self.rhythm_runtime() + checks).encode('utf-8'), check=True, capture_output=True)
 
     def test_rhythm_preserves_every_total_before_allocating_rate_labels(self):
         node = shutil.which('node')
@@ -266,7 +266,7 @@ assert.equal(rhythmAxisText('D1'),'D1');assert.equal(rhythmAxisText('23时'),'23
 const larger=rhythmLabelBox('12345',50,50,10),smaller=rhythmLabelBox('12345',50,50,9);
 assert(smaller.right-smaller.left<larger.right-larger.left,'collision measurement must honor the smaller font');
 '''
-        subprocess.run([node, '-e', self.rhythm_runtime() + checks], check=True, capture_output=True)
+        subprocess.run([node, '-'], input=(self.rhythm_runtime() + checks).encode('utf-8'), check=True, capture_output=True)
 
     def test_rhythm_labels_avoid_points_and_keep_hourly_tooltip_values(self):
         node = shutil.which("node")

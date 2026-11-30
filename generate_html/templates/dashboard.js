@@ -136,6 +136,22 @@
     if(!meta.date||!meta.stage)return `<text class="rhythm-axis-label" x="${x}" y="${singleY}" text-anchor="middle">${esc(single)}<title>${title}</title></text>`;
     return `<text class="rhythm-axis-label" x="${x}" y="${dateY}" text-anchor="middle"><title>${title}</title><tspan class="rhythm-axis-date" x="${x}" y="${dateY}">${esc(meta.date)}</tspan><tspan class="rhythm-axis-stage" x="${x}" y="${stageY}">${esc(meta.stage)}</tspan></text>`;
   };
+  function rhythmDetailValue(value,isRate){
+    if(!rhythmKnown(value))return '—';
+    return isRate?(value*100).toFixed(1)+'%':fmt(value);
+  }
+  function rhythmMetricDetails(row,labels){
+    return Object.entries(labels).map(([key,label])=>
+      label+'\t'+rhythmDetailValue(row[key],key.endsWith('_rate'))).join('\n');
+  }
+  function rhythmDayTargets(rows,axis,left,step,height){
+    return rows.map((row,index)=>{
+      if(!row.details)return '';
+      const {fullDate,stage}=axis[index];
+      const heading=[fullDate,stage].filter(Boolean).join(' · ')||row.label;
+      return `<rect class="rhythm-day-hit" x="${left+index*step}" y="0" width="${step}" height="${height}" fill="transparent" tabindex="0" role="img" aria-label="${esc(heading+'\n'+row.details)}"/>`;
+    }).join('');
+  }
   const rhythmBoxesOverlap=(a,b,gap=2)=>a.left<b.right+gap&&a.right>b.left-gap&&a.top<b.bottom+gap&&a.bottom>b.top-gap;
   function rhythmLabelClear(box,occupied,points,segments){
     if(occupied.some(other=>rhythmBoxesOverlap(box,other))||points.some(point=>rhythmBoxesOverlap(box,{left:point.x-4,right:point.x+4,top:point.y-4,bottom:point.y+4},1)))return false;
@@ -235,7 +251,7 @@
       if(axisBoxes.some(other=>rhythmBoxesOverlap(box,other)))return;axisBoxes.push(box);axisIndices.push(index);
     });
     const axis=axisIndices.sort((a,b)=>a-b).map(index=>{return rhythmAxisMarkup(axisMeta[index],x(index),bottom+20,bottom+17,bottom+38)}).join('');
-    return `<svg class="rhythm-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px" data-plot-left="${left}" data-plot-right="${right}" data-plot-height="${plotHeight}" role="img" aria-label="${esc(spec.title)}"><line aria-hidden="true" class="rhythm-axis-line" x1="${left}" y1="${bottom}" x2="${width-right}" y2="${bottom}"/>${bars}${curves}${labelLinks}${valueLabels}${axis}</svg>`;
+    return `<svg class="rhythm-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px" data-plot-left="${left}" data-plot-right="${right}" data-plot-height="${plotHeight}" role="img" aria-label="${esc(spec.title)}"><line aria-hidden="true" class="rhythm-axis-line" x1="${left}" y1="${bottom}" x2="${width-right}" y2="${bottom}"/>${bars}${curves}${labelLinks}${valueLabels}${axis}${rhythmDayTargets(rows,axisMeta,left,step,height)}</svg>`;
   }
   function renderRhythmChart(spec){
     const legend=[...(spec.series||[]),...(spec.lines||[]).map(line=>({...line,line:true}))].map(item=>`<span><i${item.line?' class="line-key"':''} style="background:${item.color}"></i>${esc(item.label)}</span>`).join('');
@@ -287,7 +303,7 @@
       const meta=axisMeta[index],dual=Boolean(meta.date&&meta.stage),box=rhythmAxisBox(meta,x(index),dual?185:195,dual?220:213);if(axisBoxes.some(other=>rhythmBoxesOverlap(box,other)))return '';axisBoxes.push(box);
       return rhythmAxisMarkup(meta,x(index),210,dual?195:210,dual?216:210);
     }).join('');
-    return `<section class="launch-rate-trends" aria-label="累计比例趋势"><div class="launch-rate-history" tabindex="0" role="region" aria-label="累计比例趋势，可横向滚动"><svg width="${width}" height="224" viewBox="0 0 ${width} 224" style="width:${width}px;height:224px" data-rate-min="${axisMin}" data-rate-max="${axisMax}" role="img" aria-label="${esc(lines.map(line=>line.label).join('、'))}，共享百分比范围${axisText(axisMin)}至${axisText(axisMax)}"><line class="rhythm-axis-line" x1="${left}" y1="170" x2="${width-right}" y2="170"/>${bounds}${curves}${axis}</svg></div><div class="legend rhythm-legend">${legend}</div></section>`;
+    return `<section class="launch-rate-trends" aria-label="累计比例趋势"><div class="launch-rate-history" tabindex="0" role="region" aria-label="累计比例趋势，可横向滚动"><svg width="${width}" height="224" viewBox="0 0 ${width} 224" style="width:${width}px;height:224px" data-rate-min="${axisMin}" data-rate-max="${axisMax}" role="img" aria-label="${esc(lines.map(line=>line.label).join('、'))}，共享百分比范围${axisText(axisMin)}至${axisText(axisMax)}"><line class="rhythm-axis-line" x1="${left}" y1="170" x2="${width-right}" y2="170"/>${bounds}${curves}${axis}${rhythmDayTargets(rows,axisMeta,left,step,224)}</svg></div><div class="legend rhythm-legend">${legend}</div></section>`;
   }
   function avoidLabelY(baseY,occupied=[],minY=12,maxY=280,gap=14){
     let y=Math.min(Math.max(baseY,minY),maxY);
@@ -438,6 +454,7 @@
     if(DYNAMIC)await refreshSharedAnnotations().catch(fail);
   }
   function bindTrendAnnotationTooltips(){
+    const selector='.trend-annotation,.rhythm-day-hit';
     const tooltip=document.createElement('div');
     tooltip.id='trendAnnotationTooltip';tooltip.className='trend-annotation-tooltip';tooltip.hidden=true;tooltip.tabIndex=0;
     tooltip.setAttribute('role','tooltip');document.body.append(tooltip);
@@ -447,13 +464,30 @@
     };
     const show=target=>{
       clearTimeout(hideTimer);
-      if(marker!==target)marker?.removeAttribute('aria-describedby');
-      marker=target;
-      const text=marker.getAttribute('aria-label')||marker.querySelector('title')?.textContent||'';
-      if(tooltip.textContent!==text)tooltip.textContent=text;
+      const daily=target.matches('.rhythm-day-hit');
+      if(marker!==target){
+        marker?.removeAttribute('aria-describedby');
+        marker=target;
+        const text=marker.getAttribute('aria-label')||marker.querySelector('title')?.textContent||'';
+        if(daily){
+          const [heading,...metrics]=text.split('\n');
+          const cells=metrics.map(line=>{
+            const [name,value]=line.split('\t');
+            return `<dt>${esc(name)}</dt><dd>${esc(value??'')}</dd>`;
+          }).join('');
+          tooltip.innerHTML=`<strong>${esc(heading)}</strong><dl>${cells}</dl>`;
+        }else tooltip.textContent=text;
+        tooltip.scrollTop=0;
+      }
       tooltip.hidden=!tooltip.textContent;if(tooltip.hidden)return;
       marker.setAttribute('aria-describedby',tooltip.id);
       const box=marker.getBoundingClientRect(),tip=tooltip.getBoundingClientRect();
+      if(daily&&box.bottom+tip.height+20>innerHeight&&box.top<tip.height+20){
+        const right=box.right+6,left=right+tip.width<=innerWidth-12?right:box.left-tip.width-6;
+        tooltip.style.left=Math.max(12,Math.min(left,innerWidth-tip.width-12))+'px';
+        tooltip.style.top=Math.max(12,Math.min(box.top,innerHeight-tip.height-12))+'px';
+        return;
+      }
       tooltip.style.left=Math.max(12,Math.min(box.left+box.width/2-tip.width/2,innerWidth-tip.width-12))+'px';
       const below=box.bottom+8;
       tooltip.style.top=(below+tip.height<=innerHeight-12?below:Math.max(12,box.top-tip.height-8))+'px';
@@ -463,8 +497,8 @@
       layoutFrame=requestAnimationFrame(()=>{
         if(!marker||tooltip.hidden)return;
         if(!marker.isConnected){hide();return;}
-        const focused=document.activeElement?.closest?.('.trend-annotation');
-        const pointed=pointer&&document.elementFromPoint(pointer.x,pointer.y),hovered=pointed?.closest?.('.trend-annotation');
+        const focused=document.activeElement?.closest?.(selector);
+        const pointed=pointer&&document.elementFromPoint(pointer.x,pointer.y),hovered=pointed?.closest?.(selector);
         if(focused||hovered)show(focused||hovered);
         else if(tooltip.contains(pointed)||tooltip.contains(document.activeElement))show(marker);
         else hide();
@@ -477,17 +511,17 @@
     document.addEventListener('pointermove',event=>{pointer={x:event.clientX,y:event.clientY};},{passive:true});
     document.addEventListener('pointerover',event=>{
       pointer={x:event.clientX,y:event.clientY};
-      const target=event.target.closest?.('.trend-annotation');
+      const target=event.target.closest?.(selector);
       if(target)show(target);else if(tooltip.contains(event.target))clearTimeout(hideTimer);
     });
-    document.addEventListener('pointerout',event=>{if(event.target.closest?.('.trend-annotation')||tooltip.contains(event.target))leave(event);});
+    document.addEventListener('pointerout',event=>{if(event.target.closest?.(selector)||tooltip.contains(event.target))leave(event);});
     document.addEventListener('focusin',event=>{
-      const target=event.target.closest?.('.trend-annotation');
+      const target=event.target.closest?.(selector);
       if(target)show(target);else if(tooltip.contains(event.target))clearTimeout(hideTimer);else hide();
     });
-    document.addEventListener('focusout',event=>{if(event.target.closest?.('.trend-annotation')||tooltip.contains(event.target))leave(event);});
+    document.addEventListener('focusout',event=>{if(event.target.closest?.(selector)||tooltip.contains(event.target))leave(event);});
     document.addEventListener('click',event=>{
-      const target=event.target.closest?.('.trend-annotation');
+      const target=event.target.closest?.(selector);
       if(target)show(target);else if(!tooltip.contains(event.target))hide();
     });
     document.addEventListener('keydown',event=>{if(event.key==='Escape')hide();});
@@ -1188,12 +1222,13 @@
   function renderTailDistribution(rows){return renderColumns(rows||[],colors.purple)}
   function renderLaunch(data){
     if(!data?.periods?.length)return '<div class="empty-image">暂无首销期节奏数据</div>';
-    const known=rhythmKnown,periods=data.periods,metrics=data.metrics,dailyBig=metrics["当日大定数量"]||[],small=metrics["当日小订转大数量"]||metrics["当日小订转大定数量"]||[];
+    const known=rhythmKnown,periods=data.periods,metrics=data.metrics||{},dailyBig=metrics["当日大定数量"]||[],small=metrics["当日小订转大数量"]||metrics["当日小订转大定数量"]||[];
     const direct=metrics["当日直接大定数量"]||dailyBig.map((value,index)=>known(value)&&known(small[index])?value-small[index]:null),unit=data.grain==='week'?'当周':'当日';
     const smallRate=metrics["累计小订转化率"]||metrics["累计小转大率"]||null,bigRate=metrics["累计直接大定占比"]||null;
     const rows=periods.map((label,index)=>{
       const total=known(small[index])&&known(direct[index])?small[index]+direct[index]:null;
-      return {label,date:data.grain==='week'?'':data.dates?.[index],stage:/^D\d+$/i.test(label)?label:'',total,values:{small:small[index],direct:direct[index]},rates:{smallRate:smallRate?.[index],bigRate:bigRate?.[index]},tooltip:known(total)?`${label} · ${unit}直接大定 ${fmt(direct[index])} · ${unit}小订转大 ${fmt(small[index])} · 来源合计 ${fmt(total)}`:`${label} · ${unit}来源数据尚未更新或不完整，不按0绘制`};
+      const details=data.grain==='week'?'':Object.entries(metrics).map(([name,values])=>`${displayText(name)}\t${rhythmDetailValue(Array.isArray(values)?values[index]:null,/率|进度|占比|比例|百分比/.test(name))}`).join('\n');
+      return {label,date:data.grain==='week'?'':data.dates?.[index],stage:/^D\d+$/i.test(label)?label:'',total,values:{small:small[index],direct:direct[index]},rates:{smallRate:smallRate?.[index],bigRate:bigRate?.[index]},details,tooltip:known(total)?`${label} · ${unit}直接大定 ${fmt(direct[index])} · ${unit}小订转大 ${fmt(small[index])} · 来源合计 ${fmt(total)}`:`${label} · ${unit}来源数据尚未更新或不完整，不按0绘制`};
     });
     const lines=[];
     if(Array.isArray(smallRate)&&smallRate.length)lines.push({key:'smallRate',label:'累计小转大率（累计小转大÷总小订）',color:'#A65300',textColor:'#A65300',digits:1});
@@ -1202,19 +1237,23 @@
   }
   function renderSmallOrderRhythm(rows){
     if(!rows?.length)return '<div class="empty-image">暂无小订期节奏数据</div>';
+    const labels={orders:'小订订单',retained:'留存小订',cancel:'退订',retention_rate:'留存率',cancel_rate:'退订率'};
     const data=rows.map(row=>{
       const total=Math.max(Number(row.orders||0),0),retained=Math.max(Number(row.retained||0),0),cancel=Math.max(Number(row.cancel||0),0),retention=Number(row.retention_rate||0);
-      return {label:row.period,date:row.period,stageStart:row.stage_start,total,values:{retained,cancel},rates:{retention},tooltip:`${row.period} · 订单 ${fmt(total)} · 留存小订 ${fmt(retained)} · 退订 ${fmt(cancel)} · 留存率 ${(retention*100).toFixed(0)}%`};
+      const details=rhythmMetricDetails(row,labels);
+      return {label:row.period,date:row.period,stageStart:row.stage_start,total,values:{retained,cancel},rates:{retention},details,tooltip:`${row.period} · 订单 ${fmt(total)} · 留存小订 ${fmt(retained)} · 退订 ${fmt(cancel)} · 留存率 ${(retention*100).toFixed(0)}%`};
     });
     return renderRhythmChart({kind:'small-day',title:'小订期间订单、留存、退订与留存率趋势',rows:data,maxValue:chartMax(rows.flatMap(row=>[row.orders,row.retained,row.cancel])),series:[{key:'retained',label:'留存小订',color:rhythmColors.green},{key:'cancel',label:'退订',color:rhythmColors.coral}],lines:[{key:'retention',label:'留存率',color:'#0070C0',textColor:'#075fa8',digits:0}]});
   }
   function renderTrend(rows){return renderColumns(rows.map(row=>({label:row.period,value:row.daily||0})),colors.coral)}
   function renderDailyCancel(rows){
     if(!rows?.length)return '<div class="empty-image">暂无日度退订数据</div>';
+    const labels={daily:'当日小订退',big_daily:'当日大定退',cumulative:'累计小订退',convert_rate:'小订转大定比例',small_rate:'小订退率',big_rate:'大定退率'};
     const data=rows.map(row=>{
       const small=Math.max(Number(row.daily||0),0),big=Math.max(Number(row.big_daily||0),0),small_rate=row.small_rate==null||row.small_rate===''?null:Number(row.small_rate),big_rate=row.big_rate==null||row.big_rate===''?null:Number(row.big_rate);
       const rateText=value=>rhythmKnown(value)?(value*100).toFixed(1)+'%':'—';
-      return {label:row.period,date:row.period,stageStart:row.stage_start,total:small+big,values:{small,big},rates:{small_rate,big_rate},tooltip:`${row.period} · 当日小订退 ${fmt(small)} · 当日大定退 ${fmt(big)} · 退订合计 ${fmt(small+big)} · 小订退率 ${rateText(small_rate)} · 大定退率 ${rateText(big_rate)}`};
+      const details=rhythmMetricDetails(row,labels)+'\n退订合计\t'+fmt(small+big);
+      return {label:row.period,date:row.period,stageStart:row.stage_start,total:small+big,values:{small,big},rates:{small_rate,big_rate},details,tooltip:`${row.period} · 当日小订退 ${fmt(small)} · 当日大定退 ${fmt(big)} · 退订合计 ${fmt(small+big)} · 小订退率 ${rateText(small_rate)} · 大定退率 ${rateText(big_rate)}`};
     });
     return renderRhythmChart({kind:'cancel-day',title:'日度退订与退订率趋势',rows:data,maxValue:chartMax(rows.map(row=>Number(row.daily||0)+Number(row.big_daily||0))),series:[{key:'small',label:'当日小订退',color:rhythmColors.coral},{key:'big',label:'当日大定退',color:rhythmColors.orange}],lines:[{key:'small_rate',label:'累计小订退率',color:'#0070C0',textColor:'#075fa8',digits:1},{key:'big_rate',label:'大定退率',color:rhythmColors.purple,textColor:'#6930bd',digits:1}]});
   }
