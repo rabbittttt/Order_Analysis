@@ -20,21 +20,12 @@ PENETRATION_ALIASES = ("选配渗透率排名", "选配渗透率偏好排名", "
 PAID_ALIASES = ("付费选配占比", "付费选配比例", "付费选配占比排名", "付费选配偏好排名")
 
 
-def _summary_column(sheet) -> int:
-    """Locate the total column by its header instead of trusting max_column."""
-    for row in range(1, min(sheet.max_row, 5) + 1):
-        for col in range(1, sheet.max_column + 1):
-            if compact_identifier(sheet.cell(row, col).value) in {"总计", "合计"}:
-                return col
-    return sheet.max_column
-
-
 def _parse_rank_item(value) -> dict | None:
     """Parse cells such as '电动遮阳帘 77.5%\n(3000)' while keeping plain labels valid."""
     text = clean_text(value)
-    if not text:
+    if not text or text.isdecimal():
         return None
-    amount_match = re.search(r"[（(]\s*([\d,，]+(?:\.\d+)?)\s*[)）]\s*$", text)
+    amount_match = re.search(r"[（(]\s*([\d,，]+(?:\.\d+)?(?:\s*[/／]\s*[\d,，]+(?:\.\d+)?)*)\s*[)）]\s*$", text)
     rate_match = re.search(r"(-?\d+(?:\.\d+)?)\s*[%％]", text)
     label_end = min(
         [match.start() for match in (rate_match, amount_match) if match] or [len(text)]
@@ -44,8 +35,40 @@ def _parse_rank_item(value) -> dict | None:
     if rate_match:
         item["rate"] = safe_number(rate_match.group(1)) / 100
     if amount_match:
-        item["amount"] = safe_number(amount_match.group(1).replace("，", ","))
+        amount = amount_match.group(1).replace("，", ",").replace("／", "/")
+        item["amount"] = amount if "/" in amount else safe_number(amount)
     return item
+
+
+def _brand_rank_cards(item, sheet):
+    # Read the same physical rows as the raw-table centre. The merged matrix
+    # assumes a fixed two-row header and may lose generation-specific columns.
+    rankings = defaultdict(dict)
+    for _, source in getattr(sheet, "_source_matches", [(item, sheet)]):
+        generation = ""
+        # Older exports omit the total heading and put its values last.
+        total_col = source.max_column - 1
+        for row in source.iter_rows(values_only=True):
+            if len(row) < 3:
+                continue
+            model, position = row[:2]
+            if clean_text(position) == "排名" or (not position and not model):
+                totals = [col for col, value in enumerate(row[2:], 2)
+                          if compact_identifier(value) in AGGREGATE_PERIODS]
+                if totals or clean_text(position) == "排名":
+                    total_col = totals[-1] if totals else None
+                    generation = ""
+                continue
+            generation = clean_text(model) or generation
+            rank = safe_number(position)
+            if rank <= 0 or not rank.is_integer():
+                continue
+            if generation and total_col is not None:
+                entry = _parse_rank_item(row[total_col])
+                if entry:
+                    rank = int(rank)
+                    rankings[generation].setdefault(rank, {"rank": rank, **entry})
+    return {model: [rows[rank] for rank in sorted(rows)] for model, rows in rankings.items()}
 
 
 @lru_cache(maxsize=256)
@@ -310,17 +333,7 @@ class OptionFeeModule:
         else:
             LOGGER.debug("品牌选配金映射成功: %s -> %s / %s", subject.name, penetration_sheet.title, paid[1].title)
 
-        cards: dict[str, list[dict]] = defaultdict(list)
-        current_generation = ""
-        summary_col = _summary_column(penetration_sheet)
-        for row in range(3, penetration_sheet.max_row + 1):
-            generation = clean_text(penetration_sheet.cell(row, 1).value)
-            if generation:
-                current_generation = generation
-            rank = int(safe_number(penetration_sheet.cell(row, 2).value))
-            item_data = _parse_rank_item(penetration_sheet.cell(row, summary_col).value)
-            if current_generation and rank and item_data:
-                cards[current_generation].append({"rank": rank, **item_data})
+        cards = _brand_rank_cards(item, penetration_sheet)
         if not cards:
             LOGGER.warning("品牌选配金Sheet已匹配但没有读取到排名记录: %s / %s", subject.name, penetration_sheet.title)
             return None

@@ -14,7 +14,7 @@ from core.excel import WorkbookItem, WorkbookStore, load_data_workbook, parse_me
 from core.models import Dashboard, SourceRef, Subject
 from modules.conversion import ConversionModule, STAGES
 from modules.order_mix import OrderMixModule
-from modules.option_fee import _period_groups, _option_layout, _version_rows_by_period
+from modules.option_fee import OptionFeeModule, _period_groups, _option_layout, _version_rows_by_period
 
 
 MODEL = "问界 M9 2026款"
@@ -52,6 +52,36 @@ class MultiSourceTests(unittest.TestCase):
         for row in rows:
             sheet.append(row)
         return book
+
+    def test_brand_option_ranks_read_each_source_block_total(self):
+        first, second = Workbook(), Workbook()
+        for book in (first, second):
+            book.active.title = "问界_选配渗透率排名"
+        header = ["代际", "排名", "免费", "0-5000", "5000-10000", "10000-15000", "15000-以上", "总计"]
+        sheet = first.active
+        sheet.cell(4, 1, "选配渗透率偏好排名")
+        sheet.append(header)
+        sheet.append(["问界 M5 2025款", 1, "电动遮阳帘 47.8% (3000)", None, None, None, None, "电动遮阳帘 60.2% (3000)"])
+        sheet.append([None, 2, None, None, None, None, None, "外观选配 34.3% (6000)"])
+        sheet.append([None, 3, None, None, None, None, None, "轮毂选配 31.8% (6000/8000)"])
+        sheet.append(header[:3] + ["总计"])
+        sheet.append(["问界 M6 2026款", 1, "副驾零重力座椅 33.7% (6000)", "内饰选配 36.9% (6000)"])
+        second.active.cell(3, 1, "选配渗透率偏好排名")
+        second.active.append(header)
+        second.active.append(["问界 M5 2025款", 1, None, None, None, None, None, "其他选配 20%"])
+        second.active.append([None, 4, None, None, None, None, None, "内饰选配 17.2% (6000)"])
+
+        for books, expected_ranks in (([first], [1, 2, 3]), ([first, second], [1, 2, 3, 4])):
+            with self.subTest(sources=len(books)):
+                dashboard = OptionFeeModule().build(self.store(books, "选配金统计"),
+                                                    Subject("brand", "问界", "brand", "鸿蒙智行"))
+                page = dashboard.views["month"]["pages"]["汇总"]
+                cards = page["sections"][0]["data"]
+                m5 = cards["问界 M5 2025款"]
+                self.assertEqual(m5[0], {"rank": 1, "label": "电动遮阳帘", "rate": 0.602, "amount": 3000})
+                self.assertEqual(m5[2]["amount"], "6000/8000")
+                self.assertEqual([item["rank"] for item in m5], expected_ranks)
+                self.assertEqual(cards["问界 M6 2026款"][0]["label"], "内饰选配")
 
     def test_metric_union_aligns_labels_dates_and_preserves_zero_and_blank(self):
         first = self.metric(["2021-01-01", "2022-01-01", "总计"], [
