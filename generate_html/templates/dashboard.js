@@ -139,8 +139,9 @@
   function rhythmDayTargets(rows,axis,left,step,height,bars,lines,totalLabel){
     return rows.map((row,index)=>{
       const {fullDate,stage}=axis[index];
-      if(!fullDate&&!stage)return '';
-      const details=[[fullDate,stage].filter(Boolean).join(' · ')];
+      const heading=row.hoverHeading||[fullDate,stage].filter(Boolean).join(' · ');
+      if(!heading)return '';
+      const details=[heading];
       if(totalLabel)details.push(totalLabel+'\t'+(rhythmKnown(row.total)?fmt(row.total):'—'));
       for(const {label,key} of bars){
         const value=row.values[key];
@@ -252,7 +253,7 @@
       if(axisBoxes.some(other=>rhythmBoxesOverlap(box,other)))return;axisBoxes.push(box);axisIndices.push(index);
     });
     const axis=axisIndices.sort((a,b)=>a-b).map(index=>{return rhythmAxisMarkup(axisMeta[index],x(index),bottom+20,bottom+17,bottom+38)}).join('');
-    const totalLabel={'small-day':'小订合计','cancel-day':'退订合计','launch-day':'来源合计'}[spec.kind];
+    const totalLabel={'small-day':'小订合计','cancel-day':'退订合计','launch-day':'来源合计','small-hour':'总量','launch-hour':'总量'}[spec.kind];
     return `<svg class="rhythm-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px" data-plot-left="${left}" data-plot-right="${right}" data-plot-height="${plotHeight}" role="img" aria-label="${esc(spec.title)}"><line aria-hidden="true" class="rhythm-axis-line" x1="${left}" y1="${bottom}" x2="${width-right}" y2="${bottom}"/>${bars}${curves}${labelLinks}${valueLabels}${axis}${rhythmDayTargets(rows,axisMeta,left,step,height,series,lines,totalLabel)}</svg>`;
   }
   function renderRhythmChart(spec){
@@ -1258,9 +1259,10 @@
     const filtered=day==="总计"?(rows||[]):(rows||[]).filter(row=>String(row.period||"")===day);
     const grouped=new Map();filtered.forEach(row=>{const key=String(row.hour),item=grouped.get(key)||{hour:key,count:0,cancel:0};item.count+=Number(row.count||0);item.cancel+=Number(row.cancel||0);grouped.set(key,item)});
     const data=Array.from({length:24},(_,hour)=>grouped.get(String(hour))||{hour:String(hour),count:0,cancel:0});
+    const selection=String(day||'总计').replace(/[ T]00:00:00$/,'');
     const points=data.map(row=>{
       const count=Number(row.count||0),cancel=Number(row.cancel||0),kept=Math.max(count-cancel,0);
-      return {label:row.hour+'时',total:count,values:{kept,cancel},tips:{kept:`小订留存 ${fmt(kept)}`,cancel:`退订 ${fmt(cancel)} · 总计 ${fmt(count)}`},tooltip:`${row.hour}时 · 小订留存 ${fmt(kept)} · 退订 ${fmt(cancel)} · 总计 ${fmt(count)}`};
+      return {label:row.hour+'时',hoverHeading:row.hour+'时 · '+selection,total:count,values:{kept,cancel},tips:{kept:`小订留存 ${fmt(kept)}`,cancel:`退订 ${fmt(cancel)} · 总计 ${fmt(count)}`},tooltip:`${row.hour}时 · 小订留存 ${fmt(kept)} · 退订 ${fmt(cancel)} · 总计 ${fmt(count)}`};
     });
     return renderRhythmChart({kind:'small-hour',title:'分时小订与退订节奏',rows:points,maxValue:chartMax(data.map(row=>row.count)),series:[{key:'kept',label:'留存小订',color:rhythmColors.green},{key:'cancel',label:'退订',color:rhythmColors.coral}]});
   }
@@ -1273,9 +1275,10 @@
     const filtered=day==="总计"?(rows||[]):(rows||[]).filter(row=>String(row.period||"")===day);
     const grouped=new Map();filtered.forEach(row=>{const key=String(row.hour),item=grouped.get(key)||{hour:key,orders:0,small:0,direct:0};item.orders+=Number(row.orders||0);item.small+=Number(row.small||0);item.direct+=Number(row.direct||0);grouped.set(key,item)});
     const data=Array.from({length:24},(_,hour)=>grouped.get(String(hour))||{hour:String(hour),orders:0,small:0,direct:0});
+    const selection=String(day||'总计').replace(/[ T]00:00:00$/,'');
     const points=data.map(row=>{
       const orders=Number(row.orders||0),small=Number(row.small||0),direct=Number(row.direct||0);
-      return {label:row.hour+'时',total:orders,values:{small,direct},tips:{small:`小订转大 ${fmt(small)}`,direct:`直接大定 ${fmt(direct)} · 总计 ${fmt(orders)}`},tooltip:`${row.hour}时 · 小订转大 ${fmt(small)} · 直接大定 ${fmt(direct)} · 总计 ${fmt(orders)}`};
+      return {label:row.hour+'时',hoverHeading:row.hour+'时 · '+selection,total:orders,values:{small,direct},tips:{small:`小订转大 ${fmt(small)}`,direct:`直接大定 ${fmt(direct)} · 总计 ${fmt(orders)}`},tooltip:`${row.hour}时 · 小订转大 ${fmt(small)} · 直接大定 ${fmt(direct)} · 总计 ${fmt(orders)}`};
     });
     return renderRhythmChart({kind:'launch-hour',title:'分时首销节奏',rows:points,maxValue:chartMax(data.map(row=>row.orders)),series:[{key:'small',label:'小订转大',color:rhythmColors.green},{key:'direct',label:'直接大定',color:rhythmColors.blue}]});
   }
