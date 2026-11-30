@@ -161,7 +161,10 @@ for(const missing of [{'累计直接大定数量':[100],'累计小订转大数�
 const week=renderLaunch({periods:['W1','W2','W3'],metrics,grain:'week'});
 assert(week.includes('当周直接大定'));assert(!week.includes('当日'));assert(!week.includes('累计直接大定</span>'));
 const rates=renderLaunch({periods:['D1','D2'],metrics:{'当日小订转大数量':[10,10],'当日直接大定数量':[30,20],'累计小订转化率':[.1,.2],'累计直接大定占比':[.75,50/70],'累计直接大定进度':[.6,1]}});
-assert(rates.includes('>20.0%</text>'));assert(rates.includes('71.4%'));assert(!rates.includes('>100.0%</text>'));assert(rates.includes('累计直接大定进度\t100.0%'));
+assert(rates.includes('>20.0%</text>'));assert(rates.includes('71.4%'));assert(!rates.includes('>100.0%</text>'));assert(!rates.includes('累计直接大定进度\t'));
+const targets=[...rates.matchAll(/class="rhythm-day-hit"[^>]*aria-label="([^"]*)"/g)].map(match=>match[1]);
+assert.deepEqual(targets[1].split('\n'),['D2','来源合计\t30','当日小订转大\t10','当日直接大定\t20']);
+assert.deepEqual(targets[3].split('\n'),['D2','累计小转大率\t20.0%','累计直接大定占比\t71.4%']);
 assert(rates.includes('D2 · 当日直接大定 20 · 当日小订转大 10 · 来源合计 30'));
 '''
         subprocess.run([node, '-'], input=(self.rhythm_runtime() + checks).encode('utf-8'), check=True, capture_output=True)
