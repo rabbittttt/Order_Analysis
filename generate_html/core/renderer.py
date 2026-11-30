@@ -4,11 +4,13 @@ import base64
 import json
 import logging
 import math
+import shutil
 import uuid
 from time import perf_counter
 from pathlib import Path
 from typing import Any
 
+from core.data_paths import SalesSummaryRefreshing, verify_sales_summary
 from core.web_shell import _write_text_atomic, b64gzip, gzip_text, render_dynamic_shell, write_static_shell
 
 
@@ -54,7 +56,8 @@ def pack_dashboard(board: dict[str, Any]) -> dict[str, Any]:
     return {"format": "shared-v1", "root": root, "pool": pool}
 
 
-def render_dashboard(manifest: dict[str, Any], template_dir: Path, output_file: Path) -> None:
+def render_dashboard(manifest: dict[str, Any], template_dir: Path, output_file: Path, *,
+                     source_signature: dict | None = None) -> None:
     started = perf_counter()
     # 主数据(主体/配置/底表元信息)整体压缩;看板按主体|模块分块压缩、底表行数据按表分块压缩,前端按需解压
     raw_blocks = manifest.get("raw_blocks", {})
@@ -88,7 +91,8 @@ def render_dashboard(manifest: dict[str, Any], template_dir: Path, output_file: 
         key: value for key, value in manifest.items()
         if key not in ("raw_blocks", "dashboards")
     }
-    write_static_shell(main_manifest, raw_blocks, dashboard_blocks, template_dir, output_file)
+    write_static_shell(main_manifest, raw_blocks, dashboard_blocks, template_dir, output_file,
+                       before_replace=(lambda: verify_sales_summary(source_signature)) if source_signature else None)
 
     logging.getLogger(__name__).info(
         "HTML输出明细: 公共数据打包 %.2fs | JSON序列化 %.2fs | 看板压缩 %.2fs | 其余输出 %.2fs",
@@ -124,6 +128,7 @@ def render_dynamic_dashboard(manifest: dict[str, Any], template_dir: Path, outpu
                         and entry.is_file() and output_file.read_bytes() == entry.read_bytes())
     assets = runtime / "assets"
     assets.mkdir(parents=True, exist_ok=True)
+    owns_snapshot = snapshot is None
     snapshot = snapshot if snapshot is not None else create_dynamic_snapshot(runtime)
     dataset_id = snapshot.name
 
@@ -160,7 +165,14 @@ def render_dynamic_dashboard(manifest: dict[str, Any], template_dir: Path, outpu
     html = render_dynamic_shell(template_dir, runtime)
     # Every data API checks the catalog before serving this batch. Write it
     # only after all batch files are complete, then select the batch last.
-    _write_text_atomic(snapshot / "catalog.json", json_text(catalog))
+    signature = manifest.get("source_signature")
+    try:
+        _write_text_atomic(snapshot / "catalog.json", json_text(catalog),
+                           before_replace=(lambda: verify_sales_summary(signature)) if signature else None)
+    except SalesSummaryRefreshing:
+        if owns_snapshot:
+            shutil.rmtree(snapshot)
+        raise
     _write_text_atomic(runtime / "current.json", json_text({"dataset_id": dataset_id}))
     if legacy_duplicate:
         output_file.unlink()

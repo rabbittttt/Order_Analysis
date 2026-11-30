@@ -14,12 +14,13 @@ import time
 from pathlib import Path
 
 from .config import DISPLAY_CONFIG_KEYS, load_config
-from .data_paths import dynamic_log_directory
+from .data_paths import SALES_SUMMARY, SalesSummaryRefreshing, dynamic_log_directory, order_workbooks
 from .model_identity import PINNED_CAMPAIGN, STAGE_SOURCE_NAME, CampaignNotPublished, campaign_edition
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_SECONDS = 300
 STABLE_SECONDS = 60
+SALES_REFRESH_RETRY = 75  # Worker deferred publication until the sales workbook is ready.
 BATCH_WORKBOOKS = (
     "鸿蒙智行小订退订分析.xlsx",
     "鸿蒙智行小订选配比例分析.xlsx",
@@ -29,7 +30,7 @@ BATCH_WORKBOOKS = (
     "鸿蒙智行订单7级转化报表.xlsx",
     "鸿蒙智行选配金统计.xlsx",
     "鸿蒙智行SKU收敛度报告.xlsx",
-    "鸿蒙智行销量数据汇总.xlsx",
+    SALES_SUMMARY,
 )
 LOG = logging.getLogger(__name__)
 
@@ -113,11 +114,10 @@ def source_signature(source: Path) -> dict:
     if not source.is_dir():
         raise FileNotFoundError("订单 Excel 输入目录不存在")
     entries = []
+    paths = order_workbooks(source)
     campaign = campaign_edition(source)
-    for path in sorted(source.iterdir(), key=lambda p: p.name):
+    for path in paths:
         if campaign and path.name == STAGE_SOURCE_NAME:
-            continue
-        if path.suffix.lower() != ".xlsx" or path.name.startswith("~$"):
             continue
         if not path.is_file() or path.is_symlink():
             raise ValueError("Excel 输入必须是普通文件")
@@ -153,7 +153,8 @@ def refresh_key(signature):
         return None
     signature = compatible_signature(signature)
     # Compare mtimes by filename, including catalogs published by older services.
-    files = sorted((row[0], row[2]) for row in signature["files"] if row[0] in BATCH_WORKBOOKS)
+    watched = {name.casefold() for name in BATCH_WORKBOOKS}
+    files = sorted((row[0].casefold(), row[2]) for row in signature["files"] if row[0].casefold() in watched)
     return signature["directory"], files, signature.get("calculation_revision"), signature.get("campaign")
 
 
@@ -273,9 +274,11 @@ class AutoSync:
                 if self.stop_event.wait(0.5):
                     self._terminate_worker()
                     return False
-            result = self.process.returncode == 0
+            code = self.process.returncode
             self.process = None
-            if not result:
+            if code == SALES_REFRESH_RETRY:
+                raise SalesSummaryRefreshing("销量数据汇总正在更新，等待文件稳定")
+            if code != 0:
                 raise RuntimeError("更新失败，当前显示上次数据")
             if refresh_key(published_signature(self.runtime)) != refresh_key(signature):
                 raise RuntimeError("更新未发布，当前显示上次数据")
@@ -298,6 +301,13 @@ class AutoSync:
                     self.phase, self.error = "idle", None
                     # Immediately observe again after a long build; changes coalesce.
                     delay = 0
+            except SalesSummaryRefreshing as exc:
+                if self.phase != "waiting" or self.checked_at is None:
+                    LOG.info("%s", exc)
+                self.checked_at = time.time()
+                self.phase, self.error = "waiting", None
+                self.schedule.pending = None
+                delay = self.schedule.stable_seconds
             except Exception as exc:
                 self._terminate_worker()
                 LOG.exception("订单自动同步失败；保留上一批可用数据")

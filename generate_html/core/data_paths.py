@@ -10,6 +10,50 @@ CODE_ROOT = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = CODE_ROOT.parent if CODE_ROOT.name.lower() == "scripts" else CODE_ROOT
 
 
+SALES_SUMMARY = "鸿蒙智行销量数据汇总.xlsx"
+
+
+class SalesSummaryRefreshing(RuntimeError):
+    """Retry a build after the upstream sales workbook has been published."""
+
+
+def order_workbooks(directory: Path) -> list[Path]:
+    workbooks = []
+    summary = None
+    for path in directory.iterdir():
+        name = path.name.casefold()
+        if name.startswith("~$"):
+            continue
+        if "销量数据汇总" in name:
+            # The upstream writer uses .<stem>.<uuid>.refreshing.xlsx before replacing the final file.
+            if (name.endswith(".refreshing") or
+                    (path.suffix.lower() == ".xlsx" and path.stem.casefold().endswith("refreshing"))):
+                if path.is_file():
+                    raise SalesSummaryRefreshing(f"销量数据汇总正在刷新：{path.name}")
+            if name == SALES_SUMMARY.casefold() and (summary is None or path.name == SALES_SUMMARY):
+                summary = path
+            continue
+        if path.suffix.lower() == ".xlsx":
+            workbooks.append(path)
+    if summary is not None:
+        workbooks.append(summary)
+    return sorted(workbooks, key=lambda path: path.name)
+
+
+def verify_sales_summary(signature: dict) -> None:
+    """A refresh may have started, or replaced the workbook, since the input snapshot."""
+    live = order_workbooks(Path(signature["directory"]))
+    expected = next((row for row in signature["files"] if row[0].casefold() == SALES_SUMMARY.casefold()), None)
+    actual = None
+    for path in live:
+        if path.name.casefold() == SALES_SUMMARY.casefold():
+            stat = path.stat()
+            actual = (stat.st_size, stat.st_mtime_ns)
+            break
+    if actual != (tuple(expected[1:3]) if expected is not None else None):
+        raise SalesSummaryRefreshing("销量数据汇总已替换，等待正式文件稳定后重新生成")
+
+
 def workbench_root(project_root):
     configured = os.environ.get("PLANHUB_DATA_ROOT", "").strip()
     root = Path(project_root)

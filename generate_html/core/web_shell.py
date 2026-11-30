@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 
-def _write_text_atomic(output_file: Path, text: str) -> None:
+def _write_text_atomic(output_file: Path, text: str, *, before_replace=None) -> None:
     """Write beside the destination, then replace only after the complete write."""
     output_file.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=output_file.parent, prefix=f".{output_file.name}.",
@@ -18,6 +18,8 @@ def _write_text_atomic(output_file: Path, text: str) -> None:
         temporary = Path(staging.name)
     try:
         temporary.write_text(text, encoding="utf-8", newline="")
+        if before_replace is not None:
+            before_replace()
         temporary.replace(output_file)
     finally:
         temporary.unlink(missing_ok=True)
@@ -33,7 +35,7 @@ def b64gzip(text: str) -> str:
 
 
 def write_static_shell(main_manifest: dict, raw_blocks: dict, dashboard_blocks: dict,
-                       template_dir: Path, output_file: Path) -> None:
+                       template_dir: Path, output_file: Path, *, before_replace=None) -> None:
     html = (template_dir / "dashboard.html").read_text(encoding="utf-8")
     css = (template_dir / "dashboard.css").read_text(encoding="utf-8")
     javascript = (template_dir / "dashboard.js").read_text(encoding="utf-8")
@@ -55,7 +57,7 @@ def write_static_shell(main_manifest: dict, raw_blocks: dict, dashboard_blocks: 
     html = re.sub("|".join(slots), lambda match: slots[match[0]], html)
     # Write on the same volume, and close before replacing (Windows). A disk
     # write/replace failure must not truncate the previous usable dashboard.
-    _write_text_atomic(output_file, html)
+    _write_text_atomic(output_file, html, before_replace=before_replace)
 
 
 def render_dynamic_shell(template_dir: Path, runtime: Path) -> str:

@@ -43,9 +43,11 @@ def main() -> None:
         base = data.parent.parent if data.parent.name == "database" else data
         os.environ["PLANHUB_APP_LOG_DIR"] = str(base / "logs" / "orderiq")
     if args.sync_worker:
-        from core.sync import run_worker
+        from core.sync import SALES_REFRESH_RETRY, SalesSummaryRefreshing, run_worker
         try:
             run_worker(args.input.resolve(), args.data_dir.resolve(), json.loads(sys.stdin.buffer.read().decode("utf-8")))
+        except SalesSummaryRefreshing:
+            raise SystemExit(SALES_REFRESH_RETRY)
         except Exception:
             import traceback
             traceback.print_exc()

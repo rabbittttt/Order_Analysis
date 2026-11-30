@@ -13,13 +13,14 @@ import zlib
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, sleep
 from typing import Any
 
 from core.sync import CHECK_SECONDS, STABLE_SECONDS
 from core.components import add_kpi_comparisons
 from core.config import apply_display_config, load_config
-from core.data_paths import PROJECT_ROOT, orders_input_directory, dynamic_log_directory
+from core.data_paths import (PROJECT_ROOT, SALES_SUMMARY, SalesSummaryRefreshing, dynamic_log_directory,
+                             orders_input_directory)
 from core.discovery import catalog_subjects, discover_subjects, set_capabilities
 from core.excel import WorkbookStore, clean_text, format_excel_cell, reset_conflict_diagnostics
 from core.model_identity import STAGE_SOURCE_NAME, campaign_batch
@@ -280,7 +281,7 @@ def _build(input_dir, output_file, *, runtime_dir, source_signature, static, pub
     cache_dir = None if publish_only else output_file.parent / ".cache" / "excel"
     store = WorkbookStore(input_dir, cache_dir=cache_dir)
     stage_started = perf_counter()
-    store.load(exclude_names={STAGE_SOURCE_NAME}, raw_only_names={"鸿蒙智行销量数据汇总.xlsx"},
+    store.load(exclude_names={STAGE_SOURCE_NAME}, raw_only_names={SALES_SUMMARY},
                data_only_view=config.get("chart_render_mode") == "generated")
     load_seconds = perf_counter() - stage_started
     if store.load_errors:
@@ -372,7 +373,7 @@ def _build(input_dir, output_file, *, runtime_dir, source_signature, static, pub
         else:
             manifest["source_signature"] = source_signature
         if static:
-            render_static_dashboard(manifest, ROOT / "templates", output_file)
+            render_static_dashboard(manifest, ROOT / "templates", output_file, source_signature=source_signature)
         elif snapshot is not None:
             render_dashboard(manifest, ROOT / "templates", output_file, runtime_dir=runtime_dir, snapshot=snapshot)
             snapshot = None
@@ -583,17 +584,23 @@ def main() -> int:
     log_file = configure_runtime(args.output.parent, args.debug, dynamic=not static_mode)
     try:
         from core.sync import BuildLock
-        with BuildLock(args.output.parent / "runtime"):
-            reused = reuse_dashboard_data(args, static_mode)
-            warnings = []
-            if not reused:
-                try:
-                    if static_mode:
-                        manifest, warnings = build(args.input, args.output, static=True)
-                    else:
-                        manifest, warnings = build(args.input, args.output, publish_only=True)
-                finally:
-                    cleanup_input_cache(args.output.parent)
+        while True:
+            try:
+                with BuildLock(args.output.parent / "runtime"):
+                    reused = reuse_dashboard_data(args, static_mode)
+                    warnings = []
+                    if not reused:
+                        try:
+                            if static_mode:
+                                manifest, warnings = build(args.input, args.output, static=True)
+                            else:
+                                manifest, warnings = build(args.input, args.output, publish_only=True)
+                        finally:
+                            cleanup_input_cache(args.output.parent)
+                break
+            except SalesSummaryRefreshing as exc:
+                LOGGER.info("%s，%d 秒后重试", exc, STABLE_SECONDS)
+                sleep(STABLE_SECONDS)
     except Exception:
         LOGGER.exception("生成失败，请根据上方错误和日志排查")
         LOGGER.error("运行日志: %s", log_file)

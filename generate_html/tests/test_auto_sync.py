@@ -117,6 +117,42 @@ class AutoSyncTests(unittest.TestCase):
             self.book.write_text('changed content')
             self.assertNotEqual(source_signature(self.source), before)
 
+    def test_refreshing_sales_defers_the_whole_batch_until_marker_disappears_and_inputs_settle(self):
+        baseline = source_signature(self.source)
+        self.book.write_bytes(b'changed orders')
+        marker = self.source / '.鸿蒙智行销量数据汇总.1234.refreshing.xlsx'
+        marker.touch()
+        sync = AutoSync(self.source, self.runtime)
+        phases = []
+        delays = []
+        def wait(delay):
+            delays.append(delay)
+            phases.append((sync.phase, sync.error))
+            if len(delays) == 3:
+                marker.replace(self.source / '鸿蒙智行销量数据汇总.xlsx')
+            return len(delays) == 5
+        with patch.object(sync.stop_event, 'wait', side_effect=wait), \
+             patch('core.sync.published_signature', return_value=baseline), \
+             patch('core.sync.time.monotonic', side_effect=[120, 180]), \
+             patch.object(sync, '_build', return_value=True) as build:
+            sync._loop()
+        self.assertEqual(delays, [0, 60, 60, 60, 0])
+        self.assertEqual(phases[1:4], [('waiting', None)] * 3)
+        build.assert_called_once_with(source_signature(self.source))
+
+    def test_refresh_started_during_copy_prevents_a_partial_snapshot(self):
+        from core.data_paths import SalesSummaryRefreshing
+        expected = source_signature(self.source)
+        target = self.root / 'snapshot'
+        target.mkdir()
+        original = shutil.copy2
+        def start_refresh(src, dst):
+            (self.source / '鸿蒙智行销量数据汇总.xlsx.refreshing').touch()
+            return original(src, dst)
+        with patch('core.sync.shutil.copy2', side_effect=start_refresh), self.assertRaises(SalesSummaryRefreshing):
+            copy_stable_inputs(self.source, target, expected)
+        self.assertFalse(any('refreshing' in path.name for path in target.iterdir()))
+
     def test_copy_uses_original_bytes_and_rejects_concurrent_edit(self):
         expected = source_signature(self.source)
         destination = self.root / 'snapshot'
@@ -149,6 +185,23 @@ class AutoSyncTests(unittest.TestCase):
              patch('main.cleanup_input_cache') as cleanup, patch('main.LOGGER'):
             self.assertEqual(main.main(), 1)
             cleanup.assert_not_called()
+
+    def test_manual_generation_releases_lock_while_waiting_for_sales_refresh(self):
+        import main
+        from core.data_paths import SalesSummaryRefreshing
+        from types import SimpleNamespace
+        args = SimpleNamespace(input=self.source, output=self.root / 'dashboard.html', debug=False,
+                               static=True, no_open=True, check=False)
+        def finish_refresh(_seconds):
+            with BuildLock(self.runtime):
+                pass
+        with patch('main.parse_args', return_value=args), patch('main.configure_runtime'), \
+             patch('main.reuse_dashboard_data', side_effect=[SalesSummaryRefreshing('refreshing'), True]) as reuse, \
+             patch('main.sleep', side_effect=finish_refresh) as sleep, patch('main.LOGGER'), \
+             patch.dict(main.DIAGNOSTIC_COUNTS, {'ERROR': 0}):
+            self.assertEqual(main.main(), 0)
+        self.assertEqual(reuse.call_count, 2)
+        sleep.assert_called_once_with(60)
 
     def test_failed_worker_keeps_previous_pointer(self):
         self.runtime.mkdir()

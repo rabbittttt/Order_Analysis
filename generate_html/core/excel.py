@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles.numbers import is_date_format
 
+from core.data_paths import order_workbooks
 from core.excel_format import clean_text, format_excel_cell, format_excel_value
 from openpyxl.utils.cell import get_column_letter, coordinate_to_tuple
 
@@ -1350,15 +1351,15 @@ class WorkbookStore:
         self._boundary_chart_logs.clear()
         self._chart_conflict_logs.clear()
         excluded = set(exclude_names)
-        raw_only = set(raw_only_names)
-        paths = sorted(path for path in self.input_dir.glob("*.xlsx") if not path.name.startswith("~$") and path.name not in excluded)
+        raw_only = {name.casefold() for name in raw_only_names}
+        paths = [path for path in order_workbooks(self.input_dir) if path.name not in excluded]
         if not paths:
             LOGGER.warning("输入目录中没有找到 .xlsx 文件: %s", self.input_dir)
         for path in paths:
             try:
                 workbook = (load_data_workbook(path, self.cache_dir)
                             if data_only_view else load_workbook(path, data_only=True, read_only=False))
-                items = self.raw_only_items if path.name in raw_only else self.items
+                items = self.raw_only_items if path.name.casefold() in raw_only else self.items
                 items.append(WorkbookItem(path=path, workbook=workbook))
                 LOGGER.debug("已读取 Excel: %s（%d 个 Sheet）", path.name, len(workbook.sheetnames))
             except Exception as exc:
