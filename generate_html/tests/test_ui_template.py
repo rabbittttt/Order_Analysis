@@ -14,6 +14,52 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class DashboardTemplateTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node unavailable")
+    def test_embedded_header_reports_live_bounds_only_to_same_origin_parent(self):
+        script = (ROOT / "templates/dashboard.js").read_text(encoding="utf-8")
+        helper = script[script.index("  function observeEmbeddedHeaderLayout()"):script.index("  async function decompressJson(")]
+        checks = r"""
+const assert=require('node:assert/strict'),vm=require('node:vm');
+function setup({embedded=true,crossOrigin=false,opaque=false,hasBar=true}={}){
+  const origin=opaque?'null':'http://portal.test',messages=[],frames=[],observed=[],listeners=new Map();
+  let bottom=184.25,observerCallback,frameId=0;
+  const topbar={},moduleBar={getBoundingClientRect:()=>({bottom})};
+  const parent={location:{origin},postMessage:(message,targetOrigin)=>messages.push({message:{...message},targetOrigin})};
+  if(crossOrigin)Object.defineProperty(parent,'location',{get(){throw new Error('Cross-origin access')}});
+  const window={addEventListener:(type,callback)=>listeners.set(type,callback)};
+  window.parent=embedded?parent:window;
+  const context={window,location:{origin},document:{
+    querySelector:()=>hasBar?moduleBar:null,
+    querySelectorAll:()=>[topbar,moduleBar]
+  },requestAnimationFrame:callback=>{frames.push(callback);return frameId++},
+  ResizeObserver:class{constructor(callback){observerCallback=callback}observe(element){observed.push(element)}}};
+  vm.runInNewContext(HEADER_HELPER,context);
+  return {messages,frames,observed,topbar,moduleBar,
+    setBottom:value=>{bottom=value},resize:()=>observerCallback(),
+    pageshow:()=>listeners.get('pageshow')({persisted:true}),
+    flush:()=>frames.splice(0).forEach(callback=>callback())};
+}
+const embedded=setup();
+assert.deepEqual(embedded.observed,[embedded.topbar,embedded.moduleBar]);
+assert.equal(embedded.frames.length,1);
+embedded.setBottom(201.75);embedded.flush();
+assert.deepEqual(embedded.messages,[{message:{type:'planhub:header-layout',bottom:201.75},targetOrigin:'http://portal.test'}]);
+embedded.setBottom(262.5);embedded.resize();embedded.resize();
+assert.equal(embedded.frames.length,1,'multiple size notifications share one animation frame');
+embedded.flush();assert.equal(embedded.messages.length,2);assert.equal(embedded.messages.at(-1).message.bottom,262.5);
+embedded.setBottom(143.5);embedded.pageshow();embedded.flush();
+assert.equal(embedded.messages.at(-1).message.bottom,143.5);
+embedded.pageshow();embedded.flush();assert.equal(embedded.messages.length,4,'cached restores re-report even when dimensions match');
+embedded.setBottom(NaN);embedded.resize();embedded.flush();assert.equal(embedded.messages.length,4,'invalid geometry is never posted');
+for(const options of [{embedded:false},{crossOrigin:true},{opaque:true},{hasBar:false}]){
+  const inactive=setup(options);
+  assert.equal(inactive.frames.length,0);assert.equal(inactive.observed.length,0);assert.equal(inactive.messages.length,0);
+}
+"""
+        subprocess.run([shutil.which("node"), "-"],
+                       input=("const HEADER_HELPER=" + repr(helper) + ";\n" + checks).encode("utf-8"),
+                       check=True, capture_output=True)
+
+    @unittest.skipUnless(shutil.which("node"), "Node unavailable")
     def test_category_identity_and_directional_ranking_colors(self):
         script = (ROOT / "templates/dashboard.js").read_text(encoding="utf-8")
         palette = script[script.index("  const displayText ="):script.index("  const moduleIcons")]

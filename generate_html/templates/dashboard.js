@@ -1,4 +1,26 @@
 (async () => {
+  function observeEmbeddedHeaderLayout(){
+    if(window.parent===window||location.origin==='null')return;
+    try{
+      if(window.parent.location.origin!==location.origin)return;
+    }catch{return;}
+    const moduleBar=document.querySelector('.module-bar');
+    if(!moduleBar)return;
+    let pendingFrame=null;
+    const report=()=>{
+      pendingFrame=null;
+      const bottom=moduleBar.getBoundingClientRect().bottom;
+      if(Number.isFinite(bottom))window.parent.postMessage({type:'planhub:header-layout',bottom},location.origin);
+    };
+    const schedule=()=>{
+      if(pendingFrame===null)pendingFrame=requestAnimationFrame(report);
+    };
+    const observer=new ResizeObserver(schedule);
+    document.querySelectorAll('.topbar,.module-bar').forEach(element=>observer.observe(element));
+    window.addEventListener('pageshow',schedule);
+    schedule();
+  }
+  observeEmbeddedHeaderLayout();
   async function decompressJson(b64){
     const bin=atob(b64||""),bytes=new Uint8Array(bin.length);
     for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
