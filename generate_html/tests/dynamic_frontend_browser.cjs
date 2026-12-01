@@ -3,6 +3,8 @@ const project=path.resolve(__dirname,'../../..'),root=path.resolve(__dirname,'..
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test_runtime/node_modules/playwright'));
 const aggregateNames=['问界 M9&M9U 2026款','尊界 V680&V800 2026款','尚界 Z7&Z7T 2026款','享界 S9&S9T 2026款'];
 const subjects=[{id:'g',name:'鸿蒙智行',type:'group'},{id:'b',name:'问界',type:'brand',parent:'鸿蒙智行'},{id:'m',name:'问界 M9 2026款',type:'generation',parent:'问界'},{id:'other',name:'智界 R7 2026款',type:'generation',parent:'智界'},...aggregateNames.map((name,index)=>({id:'aggregate'+index,name,type:'generation',parent:name.slice(0,2)}))].map(s=>({...s,has_lock_orders:s.id!=='aggregate0',modules:s.id==='m'?['overview','order_mix','raw']:['overview','raw']}));
+const stage={date:'2026-12-01',text:'智界 R7 大定开始'};
+for(const item of subjects.filter(s=>['g','other'].includes(s.id)))item.stage_annotations=[stage];
 const generatedTimes={'fixture-v1':'2026-11-10T10:00:00','fixture-v2':'2026-11-10T10:01:00','fixture-v3':'2026-11-10T10:02:00','fixture-v4':'2026-11-10T10:03:00'};
 const generationLabel=version=>'生成时间 '+generatedTimes[version].replace('T',' ');
 const catalog={dataset_id:'fixture-v1',meta:{generated_at:generatedTimes['fixture-v1']},subjects,config:{title:'测试订单看板',module_order:['overview','order_mix','raw'],module_labels:{overview:'订单总览',order_mix:'大定选配',raw:'底表中心'},grain_labels:{day:'日',week:'周',month:'月'}},raw_files:[{name:'fixture.xlsx',workbook_key:'0|xlsx',sheets:[{name:'数据',total_rows:451,total_cols:2}]}]};
@@ -109,6 +111,15 @@ const server=http.createServer(async(req,res)=>{
   const scope=page.locator('#trendAnnotationForm [name="subject"]');
   assert.deepStrictEqual(await scope.locator('option').allTextContents(),subjects.map(s=>s.name));
   check('集团范围只列鸿蒙智行，车型仍默认选中',await scope.inputValue()==='m');
+  const autoRow=page.locator('#trendAnnotationList li').filter({hasText:stage.text});
+  assert.equal(await autoRow.count(),0);
+  await page.getByRole('radio',{name:'全部批注'}).check();
+  assert.equal(await autoRow.count(),1);
+  assert.equal(await autoRow.locator('button').count(),0);
+  assert((await autoRow.textContent()).includes('鸿蒙智行、智界 R7 2026款 · 自动（只读）'));
+  assert((await page.locator('#trendAnnotationList li').first().textContent()).includes(stage.text));
+  await page.getByRole('radio',{name:'当前范围'}).check();
+  assert.equal(await autoRow.count(),0);
   const legacy=page.locator('#trendAnnotationList li').filter({hasText:'集团事件'});
   check('旧的全局批注显示为鸿蒙智行',(await legacy.locator('small').textContent()).includes('鸿蒙智行'));
   await legacy.getByRole('button',{name:'编辑',exact:true}).click();

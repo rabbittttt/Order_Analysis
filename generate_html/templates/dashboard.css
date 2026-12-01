@@ -3255,6 +3255,8 @@ body {
 .trend-annotation-text-field,.trend-annotation-form-actions,#trendAnnotationError {grid-column:1/-1}
 .trend-annotation-form-actions {display:flex;justify-content:flex-end;gap:6px}
 #trendAnnotationError {margin:0;color:#a21515;font-size:var(--font-body)}
+.trend-annotation-filter {display:flex;gap:16px;margin-top:16px;font-size:var(--font-body)}
+.trend-annotation-filter input {accent-color:var(--primary)}
 .trend-annotation-list {padding:0;margin:12px 0 0;list-style:none}
 .trend-annotation-list li {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 8px;align-items:center;border-top:1px solid var(--line);padding:8px 0}
 .trend-annotation-list small {grid-column:1/-1;color:var(--muted)}

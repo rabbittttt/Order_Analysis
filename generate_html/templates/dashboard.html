@@ -54,7 +54,12 @@
       </div>
       <p id="trendAnnotationError" role="alert" hidden></p>
     </form>
-    <ul class="trend-annotation-list" id="trendAnnotationList" aria-label="已保存的批注"></ul>
+    <div class="trend-annotation-filter" role="radiogroup" aria-label="批注列表范围">
+      <label><input type="radio" name="annotationView" value="current" checked> 当前范围</label>
+      <label><input type="radio" name="annotationView" value="all"> 全部批注</label>
+    </div>
+    <ul class="trend-annotation-list" id="trendAnnotationList" aria-label="趋势批注列表"></ul>
+    <p id="trendAnnotationEmpty" hidden>暂无批注</p>
   </dialog>
   <div class="toast" id="toast" role="status"></div>
   <div class="page-loading" id="pageStatus" role="status" aria-live="polite"></div>

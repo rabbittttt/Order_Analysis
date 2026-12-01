@@ -427,12 +427,32 @@
     scope.replaceChildren(...annotationOptions());
     const fail=problem=>{error.textContent=problem.message;error.hidden=false};
     function resetForm(){form.reset();scope.value=subjectId;text.setCustomValidity('');error.hidden=true;editingId=null;editingVersion=null;cancel.hidden=true;submit.textContent='添加批注';}
+    const filter=dialog.querySelector('.trend-annotation-filter');
+    filter.querySelector('[value="current"]').checked=true;
+    filter.onchange=renderList;
     function renderList(){
-      const notes=trendAnnotationsFor(subjectId).sort((a,b)=>b.date.localeCompare(a.date));
+      const all=filter.querySelector('[value="all"]').checked;
+      const manual=all?trendAnnotationState.entries:trendAnnotationsFor(subjectId);
+      const automatic=new Map();
+      for(const item of DATA.subjects){
+        if(!all&&item.id!==subjectId)continue;
+        for(const event of item.stage_annotations||[]){
+          const key=JSON.stringify([event.date,event.text]);
+          if(!automatic.has(key))automatic.set(key,{...event,scopes:[]});
+          automatic.get(key).scopes.push(item.name);
+        }
+      }
+      const notes=[...manual,...automatic.values()].sort((a,b)=>b.date.localeCompare(a.date));
+      $('#trendAnnotationEmpty').hidden=notes.length>0;
       list.replaceChildren(...notes.map(note=>{
         const item=document.createElement('li'),heading=document.createElement('small'),content=document.createElement('strong');
-        heading.textContent=note.date+' · '+(DATA.subjects.find(item=>item.id===annotationScopeId(note.subject))?.name||note.subject);
         content.textContent=note.text;
+        if(note.scopes){
+          heading.textContent=note.date+' · '+note.scopes.join('、')+' · 自动（只读）';
+          item.append(heading,content);
+          return item;
+        }
+        heading.textContent=note.date+' · '+(DATA.subjects.find(item=>item.id===annotationScopeId(note.subject))?.name||note.subject);
         const edit=document.createElement('button'),remove=document.createElement('button');
         edit.className=remove.className='trend-annotation-button';edit.type=remove.type='button';edit.textContent='编辑';remove.textContent='删除';
         edit.disabled=remove.disabled=busy;
