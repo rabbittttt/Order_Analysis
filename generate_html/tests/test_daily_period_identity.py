@@ -87,12 +87,12 @@ class DailyPeriodIdentityTests(unittest.TestCase):
             book.active.title = "问界by" + suffix
             self.assertEqual(list(parse_metric_sheet(book.active)), [period])
 
-    def test_single_source_chart_override_matches_different_date_format(self):
+    def test_detail_values_take_priority_across_different_date_formats(self):
         entries = [(kind, self.book("鸿蒙智行", kind, ["26/10/7"], [[10], [5]], chart=True))
                    for kind in ("大定", "锁单")]
         view = OverviewModule().build(self.store(entries), Subject("g", "鸿蒙智行", "group")).views["day"]
         self.assertEqual([k["value"] for k in view["pages"]["2026-10-07"]["kpis"]],
-                         [10, 1800, 1702, 5])
+                         [10, 5, 10, 5])
 
 
 if __name__ == "__main__":

@@ -277,6 +277,11 @@ class BoundaryWeekTests(unittest.TestCase):
             )):
                 book = self.metric("26WK01", quantity)
                 book.active.cell(2, 1, label)
+                dimension = "版本" if keyword.startswith("大定") else "动力"
+                book.active.append([dimension, "占比", "A", rate])
+                book.active.append([None, None, "B", 1 - rate])
+                book.active.append([dimension, "数量", "A", round(quantity * rate)])
+                book.active.append([None, None, "B", round(quantity * (1 - rate))])
                 book.active.append(["大定" if keyword.startswith("大定") else "已交付", "数量", "数量", quantity])
                 daily = book.create_sheet(MODEL + "by天")
                 daily.append(["指标", "统计类型", "分类", *span])

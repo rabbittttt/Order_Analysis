@@ -192,13 +192,13 @@ def _aggregate_order_trend(store, members, grain, chart, order_data):
     children = []
     sources = []
     for name in members:
-        found = store.find_chart_data("大定选配比例", name, grain)
-        if found and _chart_metric(found[2], ("留存大定", "净大定")):
-            counts = _chart_totals(found[2])
-        else:
-            found = store.find_subject_sheet("大定选配比例", name, grain)
+        found = store.find_subject_sheet("大定选配比例", name, grain)
+        if found:
             counts = {p: _metric_value(row["metrics"], "留存大定", "净大定", default=None)
-                      for p, row in parse_metric_sheet(found[1]).items()} if found else {}
+                      for p, row in parse_metric_sheet(found[1]).items()}
+        else:
+            found = store.find_chart_data("大定选配比例", name, grain)
+            counts = _chart_totals(found[2]) if found and _chart_metric(found[2], ("留存大定", "净大定")) else {}
         if found:
             sources.append(SourceRef(found[0].path.name, found[1].title, name + "留存大定"))
         children.append(counts)
@@ -326,8 +326,6 @@ def _metrics_by_period(
     order_data: dict,
     lock_data: dict,
     periods: list[str],
-    order_chart: dict | None,
-    lock_chart: dict | None,
 ) -> dict[str, dict]:
     """每个明细周期计算一次经营指标，供 KPI 和环比历史表共用。"""
     result = {}
@@ -340,20 +338,11 @@ def _metrics_by_period(
             "交车锁单": lock_row.get("交车锁单", 0),
             "已交付": lock_row.get("已交付", 0),
         }
-    order_metric = _chart_metric(order_chart, ("留存大定", "净大定", "大定"))
-    if order_metric == "净大定":
-        order_metric = "留存大定"
-    lock_metric = _chart_metric(lock_chart, ("交车锁单", "已交付"))
-    for metric, chart in ((order_metric, order_chart), (lock_metric, lock_chart)):
-        if metric:
-            for period, total in _chart_totals(chart).items():
-                if period in result:
-                    result[period][metric] = total
     return result
 
 
 def _history_rows(metrics_by_period: dict[str, dict]) -> list[list]:
-    """按当前主体的图表与数据Sheet生成明细周期经营表现行。"""
+    """按当前主体的明细周期生成经营表现行。"""
     previous_values = {}
     rows = []
     for period, values in metrics_by_period.items():
@@ -527,8 +516,8 @@ class OverviewModule:
         for grain in ("day", "week", "month"):
             order_found = store.find_subject_sheet("大定选配比例", subject.name, grain)
             lock_found = store.find_subject_sheet("锁单选配比例", subject.name, grain)
-            order_chart = store.find_chart_data("大定选配比例", subject.name, grain)
-            lock_chart = store.find_chart_data("锁单选配比例", subject.name, grain)
+            order_chart = None if order_found else store.find_chart_data("大定选配比例", subject.name, grain)
+            lock_chart = None if lock_found else store.find_chart_data("锁单选配比例", subject.name, grain)
             if not any((order_found, lock_found, order_chart, lock_chart)):
                 continue
             order_item, order_sheet = order_found or (None, None)
@@ -570,7 +559,7 @@ class OverviewModule:
                 continue
             grains_data[grain] = {
                 "periods": view_periods,
-                "metrics_by_period": _metrics_by_period(order_data, lock_data, periods, order_chart_data, lock_chart_data),
+                "metrics_by_period": _metrics_by_period(order_data, lock_data, periods),
                 "lock": lock_data,
                 "trend_sections": trend_sections,
                 "order_source": order_source,
@@ -584,7 +573,7 @@ class OverviewModule:
         if not grains_data:
             return None
 
-        # 经营指标趋势直接读取当前主体：大定/已交付来自数据Sheet，留存大定/交车锁单来自图表Sheet。
+        # KPI 与经营指标趋势按两张主体明细 Sheet 的共同周期计算。
         # “汇总代际”只在子主体型板块过滤，不参与集团/品牌 KPI 与趋势的计算。
         history_options = {
             grain: {

@@ -551,10 +551,16 @@ class SubjectParsingTests(unittest.TestCase):
         chart = order.create_sheet("智界by周图表")
         chart.append([name])
         chart.append([None, name + "周净大定", "26WK01", "26WK02", "26WK03"])
-        chart.append([None, "总计", 9, 0, None])
+        chart.append([None, "总计", 9, 0, 17])
+        section = trend()
+        self.assertEqual(section["source"]["sheet"], order.active.title)
+        self.assertEqual(section["data"]["totals"], [8, 0, 0])
+        order.remove(order.active)
+        store = WorkbookStore(Path("."))
+        store.items = [WorkbookItem(Path("大定选配比例.xlsx"), order), WorkbookItem(Path("锁单选配比例.xlsx"), lock)]
         section = trend()
         self.assertEqual(section["source"]["sheet"], chart.title)
-        self.assertEqual(section["data"]["totals"], [9, 0, 0])
+        self.assertEqual(section["data"]["totals"], [9, 0, 17])
         self.assertEqual(section["data"]["series"], [])
 
     def test_overview_history_includes_day_week_month_and_matches_kpis(self):
@@ -593,7 +599,7 @@ class SubjectParsingTests(unittest.TestCase):
                     self.assertEqual(rows[-1][1::2], [item["value"] for item in page["kpis"]])
                 self.assertEqual(history["granularities"]["day"]["rows"][0][1::2], [110, 120, 110, 120])
 
-    def test_brand_overview_uses_chart_totals_for_net_order_and_delivery_lock(self):
+    def test_brand_overview_prefers_detail_totals_for_net_order_and_delivery_lock(self):
         order_book = Workbook()
         order_sheet = order_book.active
         order_sheet.title = "问界by周"
@@ -649,14 +655,25 @@ class SubjectParsingTests(unittest.TestCase):
         self.assertNotIn("总计", view["pages"])
         page = view["pages"]["26WK02"]
         kpis = {item["label"]: item["value"] for item in page["kpis"]}
-        self.assertEqual(kpis, {"大定": 130, "留存大定": 120, "交车锁单": 90, "已交付": 40})
+        self.assertEqual(kpis, {"大定": 130, "留存大定": 90, "交车锁单": 80, "已交付": 40})
         history = next(item for item in page["sections"] if item["kind"] == "history_table")
         rows = history["data"]["granularities"]["week"]["rows"]
         self.assertEqual([row[0] for row in rows], ["26WK01", "26WK02"])
-        self.assertEqual([(row[3], row[5], row[7]) for row in rows], [(100, 70, 30), (120, 90, 40)])
+        self.assertEqual([(row[3], row[5], row[7]) for row in rows], [(80, 60, 30), (90, 80, 40)])
         lock_trend = next(item for item in page["sections"] if item["kind"] == "stacked_trend" and "锁单" in item["title"])
         self.assertEqual(lock_trend["title"], "问界周度交车锁单趋势")
         self.assertEqual(lock_trend["data"]["headline"], "问界周交车锁单")
+        self.assertEqual(lock_trend["data"]["totals"], [60, 80])
+        self.assertEqual(lock_trend["source"]["sheet"], lock_sheet.title)
+        lock_book.remove(lock_sheet)
+        store = WorkbookStore(Path("."))
+        store.items = [WorkbookItem(Path("大定选配比例.xlsx"), order_book),
+                       WorkbookItem(Path("锁单选配比例.xlsx"), lock_book)]
+        page = OverviewModule().build(store, Subject("brand_test", "问界", "brand", "鸿蒙智行")).views["week"]["pages"]["26WK02"]
+        order_trend, lock_trend = page["sections"][:2]
+        self.assertEqual(order_trend["source"]["sheet"], order_sheet.title)
+        self.assertEqual(order_trend["data"]["totals"], [80, 90])
+        self.assertEqual(lock_trend["source"]["sheet"], "问界by周图表")
         self.assertEqual(lock_trend["data"]["totals"], [70, 90])
 
     def test_group_lock_share_display_counts_match_channel_total(self):
