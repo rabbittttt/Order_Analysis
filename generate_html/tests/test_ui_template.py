@@ -23,13 +23,15 @@ class DashboardTemplateTests(unittest.TestCase):
         from core.web_shell import b64gzip, render_dynamic_shell, write_static_shell
         from playwright.sync_api import sync_playwright
 
-        names = ["问界 M5", "问界 M6", "问界 M7", "问界 M8", "问界 M9", "智界 R7", "智界 S7", "享界 S9", "尊界 S800", "尚界 H5"]
+        names = ["问界 M5", "问界 M6", "问界 M7", "问界 M8", "问界 M9&M9U Ultimate", "智界 R7", "智界 S7", "享界 S9", "尊界 S800", "尚界 H5"]
         subjects = [{"id": "m" + str(index), "name": name + " 2026款", "type": "generation", "parent": name[:2], "has_lock_orders": True, "modules": ["overview", "raw"]} for index, name in enumerate(names)]
         catalog = {"dataset_id": "header-fixture", "meta": {"generated_at": "2026-12-01T12:00:00"}, "subjects": subjects,
                    "config": {"module_order": ["overview", "raw"], "module_labels": {"overview": "订单总览", "raw": "底表中心"}, "grain_labels": {"week": "周"}}, "raw_files": []}
         board = {"views": {"week": {"periods": ["26WK48"], "default_period": "26WK48", "pages": {"26WK48": {"kpis": [{"label": "大定", "value": 100, "unit": "单"}], "sections": []}}}}, "sources": []}
         blocks = {subject["id"] + "|overview": b64gzip(json.dumps(board)) for subject in subjects}
         artifacts = os.environ.get("ORDER_DASHBOARD_BROWSER_ARTIFACTS")
+        if artifacts:
+            Path(artifacts).mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix="order-header-") as temporary, sync_playwright() as playwright:
             output = Path(temporary)
             runtime = output / "dynamic"
@@ -40,7 +42,7 @@ class DashboardTemplateTests(unittest.TestCase):
             results = []
             try:
                 for mode in ("dynamic", "static"):
-                    for width in (2048, 1440, 768, 390, 245):
+                    for width in (2048, 1440, 768, 701, 700, 650, 390, 245):
                         with self.subTest(mode=mode, width=width):
                             context = browser.new_context(viewport={"width": width, "height": 844}, has_touch=width <= 390, reduced_motion="reduce")
                             def route(request_route):
@@ -63,16 +65,30 @@ class DashboardTemplateTests(unittest.TestCase):
                             frame = page.frames[1]
                             frame.wait_for_function("document.querySelectorAll('[data-quick-generation]').length===10 && document.querySelector('#page').textContent.includes('100')")
                             def geometry():
-                                return frame.evaluate("""() => ({top:document.querySelector('.topbar').getBoundingClientRect().height,bottom:document.querySelector('.module-bar').getBoundingClientRect().bottom,toolsFit:document.querySelector(".topbar-end").scrollWidth<=document.querySelector(".topbar-end").clientWidth,filtersRight:document.querySelector(".filters").getBoundingClientRect().right,toolsRight:document.querySelector(".topbar-end").getBoundingClientRect().right,brandBottom:document.querySelector(".brand").getBoundingClientRect().bottom,filtersBottom:document.querySelector(".topbar-end").getBoundingClientRect().bottom,quickTop:document.querySelector(".quick-generation-filter").getBoundingClientRect().top,quickBottom:document.querySelector(".quick-generation-filter").getBoundingClientRect().bottom,quickLeft:document.querySelector(".quick-generation-filter").getBoundingClientRect().left,quickWidth:document.querySelector(".quick-generation-filter").getBoundingClientRect().width,width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,rows:new Set([...document.querySelectorAll('[data-quick-generation]')].map(button=>button.getBoundingClientRect().top)).size})""")
+                                return frame.evaluate("""() => ({top:document.querySelector('.topbar').getBoundingClientRect().height,bottom:document.querySelector('.module-bar').getBoundingClientRect().bottom,brandX:document.querySelector(".brand strong").getBoundingClientRect().x,brandY:document.querySelector(".brand strong").getBoundingClientRect().y,brandHeight:document.querySelector(".brand strong").getBoundingClientRect().height,brandRight:document.querySelector(".brand").getBoundingClientRect().right,fontSize:getComputedStyle(document.querySelector(".brand strong")).fontSize,fontWeight:getComputedStyle(document.querySelector(".brand strong")).fontWeight,lineHeight:getComputedStyle(document.querySelector(".brand strong")).lineHeight,fontFamily:getComputedStyle(document.querySelector(".brand strong")).fontFamily,quickFits:document.querySelector(".quick-generation-filter").scrollWidth<=document.querySelector(".quick-generation-filter").clientWidth,lastQuickRight:document.querySelector(".quick-generation-list").lastElementChild.getBoundingClientRect().right,quickRight:document.querySelector(".quick-generation-filter").getBoundingClientRect().right,labelGap:document.querySelector(".quick-generation-list").firstElementChild.getBoundingClientRect().left-document.querySelector(".quick-generation-filter>span").getBoundingClientRect().right,toolsFit:document.querySelector(".topbar-end").scrollWidth<=document.querySelector(".topbar-end").clientWidth,filtersRight:document.querySelector(".filters").getBoundingClientRect().right,toolsRight:document.querySelector(".topbar-end").getBoundingClientRect().right,brandBottom:document.querySelector(".brand").getBoundingClientRect().bottom,filtersBottom:document.querySelector(".topbar-end").getBoundingClientRect().bottom,quickTop:document.querySelector(".quick-generation-filter").getBoundingClientRect().top,quickBottom:document.querySelector(".quick-generation-filter").getBoundingClientRect().bottom,quickLeft:document.querySelector(".quick-generation-filter").getBoundingClientRect().left,quickWidth:document.querySelector(".quick-generation-filter").getBoundingClientRect().width,width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,rows:new Set([...document.querySelectorAll('[data-quick-generation]')].map(button=>button.getBoundingClientRect().top)).size})""")
                             measured = geometry()
                             self.assertEqual(measured["top"], 64)
                             self.assertEqual(measured["bottom"], 121)
                             self.assertEqual(measured["rows"], 1)
-                            self.assertLessEqual(measured["brandBottom"], measured["quickTop"])
+                            inset = 12 if width <= 700 else 24
+                            self.assertEqual(measured["brandX"], inset)
+                            self.assertAlmostEqual(measured["brandY"] + measured["brandHeight"] / 2, 32, delta=.1)
+                            self.assertEqual(measured["fontSize"], "19px")
+                            self.assertEqual(measured["fontWeight"], "700")
+                            self.assertAlmostEqual(float(measured["lineHeight"].removesuffix("px")), 21.85, delta=.02)
+                            self.assertIn('"Noto Sans SC"', measured["fontFamily"])
+                            self.assertLess(measured["brandRight"], measured["quickLeft"])
                             self.assertLessEqual(measured["filtersBottom"], measured["quickTop"])
                             self.assertLessEqual(measured["quickBottom"], 64)
-                            self.assertEqual(measured["quickLeft"], 8)
-                            self.assertEqual(measured["quickWidth"], width - 16)
+                            self.assertEqual(measured["quickRight"], width - inset)
+                            self.assertAlmostEqual(measured["labelGap"], 4, delta=.5)
+                            if measured["quickFits"]:
+                                self.assertAlmostEqual(measured["lastQuickRight"], measured["quickRight"], delta=.5)
+                            self.assertTrue(frame.locator(".brand-mark").evaluate("image => image.complete && image.naturalWidth>0 && getComputedStyle(image).display==='none'"))
+                            frame.locator(".topbar").evaluate("node => node.classList.add('quick-generation-wrapped')")
+                            self.assertEqual(geometry()["brandY"], measured["brandY"])
+                            self.assertEqual(geometry()["quickLeft"], measured["quickLeft"])
+                            frame.locator(".topbar").evaluate("node => node.classList.remove('quick-generation-wrapped')")
                             self.assertLessEqual(measured["scrollWidth"], width)
                             if measured["toolsFit"]:
                                 self.assertAlmostEqual(measured["filtersRight"], measured["toolsRight"], delta=.5)
@@ -85,7 +101,7 @@ class DashboardTemplateTests(unittest.TestCase):
                             buttons = frame.locator("[data-quick-generation]")
                             buttons.first.focus()
                             for index in range(len(names)):
-                                focused = frame.evaluate("""() => {const button=document.activeElement,strip=document.querySelector('.quick-generation-list'),a=button.getBoundingClientRect(),b=strip.getBoundingClientRect();return {id:button.dataset.quickGeneration,visible:a.left>=b.left-.5 && a.right<=b.right+.5 && a.top>=0 && a.bottom<=64,height:a.height}}""")
+                                focused = frame.evaluate("""() => {const button=document.activeElement,strip=document.querySelector('.quick-generation-filter'),a=button.getBoundingClientRect(),b=strip.getBoundingClientRect();return {id:button.dataset.quickGeneration,visible:a.left>=b.left-.5 && a.right<=b.right+.5 && a.top>=0 && a.bottom<=64,height:a.height}}""")
                                 self.assertTrue(focused["visible"], focused)
                                 self.assertEqual(focused["height"], 24)
                                 if index + 1 < len(names):
@@ -101,6 +117,9 @@ class DashboardTemplateTests(unittest.TestCase):
                                 buttons.first.focus()
                                 buttons.first.tap()
                                 self.assertEqual(frame.locator("#subjectSelect").input_value(), buttons.first.get_attribute("data-quick-generation"))
+                            frame.locator(".quick-generation-filter").evaluate("node => node.scrollLeft=node.scrollWidth")
+                            self.assertAlmostEqual(geometry()["lastQuickRight"], measured["quickRight"], delta=.5)
+                            self.assertEqual(geometry()["bottom"], 121)
                             self.assertFalse(errors, errors)
                             results.append({"mode": mode, **measured})
                             if artifacts:
