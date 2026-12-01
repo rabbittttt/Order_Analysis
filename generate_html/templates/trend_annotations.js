@@ -67,7 +67,19 @@
     } else if (text.endsWith("小订开始") || text.endsWith("大定开始")) {
       candidates = [text.slice(-4, -2)];
     } else {
-      candidates = [text.replace(/\s+/g, " "), "批注"];
+      const full = text.replace(/\s+/g, " ");
+      if (measure(full) <= available) return full;
+
+      // Prefer the named event when surrounding details do not fit.
+      const holiday = full.match(/教师节|中秋|国庆|春节|元旦|端午|清明|劳动节|元宵|七夕/);
+      const short = holiday?.[0] || full;
+      if (measure(short) <= available) return short;
+      let prefix = "";
+      for (const char of short) {
+        if (measure(prefix + char) > available) break;
+        prefix += char;
+      }
+      return prefix || "·";
     }
     return candidates.find(label => measure(label) <= available) || "·";
   }
