@@ -58,30 +58,18 @@
   }
 
   function compactLabel(events, available, measure) {
-    const text = events[0].text.trim();
-    let candidates;
     if (events.length > 1) {
-      candidates = [events.length + "条", String(events.length)];
-    } else if (text.endsWith("首销结束")) {
-      candidates = ["首销结束", "结束"];
-    } else if (text.endsWith("小订开始") || text.endsWith("大定开始")) {
-      candidates = [text.slice(-4, -2)];
-    } else {
-      const full = text.replace(/\s+/g, " ");
-      if (measure(full) <= available) return full;
-
-      // Prefer the named event when surrounding details do not fit.
-      const holiday = full.match(/教师节|中秋|国庆|春节|元旦|端午|清明|劳动节|元宵|七夕/);
-      const short = holiday?.[0] || full;
-      if (measure(short) <= available) return short;
-      let prefix = "";
-      for (const char of short) {
-        if (measure(prefix + char) > available) break;
-        prefix += char;
-      }
-      return prefix || "·";
+      const count = String(events.length);
+      return [count + "条", count].find(label => measure(label) <= available) || "·";
     }
-    return candidates.find(label => measure(label) <= available) || "·";
+    const text = events[0].text.trim().replace(/\s+/g, " ");
+    if (measure(text) <= available) return text;
+    let suffix = "";
+    for (const char of Array.from(text).reverse()) {
+      if (measure(char + suffix) > available) break;
+      suffix = char + suffix;
+    }
+    return suffix || "·";
   }
 
   function render(notes, periods, grain, { left, step, width, anchorYs }) {

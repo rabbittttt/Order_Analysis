@@ -255,10 +255,10 @@ const visible = (text,step) => {
   return result.markup.match(/<text[^>]*>(.*?)<\/text>/)[1];
 };
 assert.equal(visible('教师节关单',100),'教师节关单');
-assert.equal(visible('教师节关单',52),'教师节');
-assert.equal(visible('教师节关单',40),'教师');
-assert.equal(visible('限时权益调整',40),'限时');
-assert.equal(visible('假期中秋关单',40),'中秋');
+assert.equal(visible('教师节关单',52),'节关单');
+assert.equal(visible('教师节关单',40),'关单');
+assert.equal(visible('限时权益调整',40),'调整');
+assert.equal(visible('假期中秋关单',40),'关单');
 assert.equal(JSON.stringify(notes),original,'Rendering preserves source annotations');
 assert.deepEqual(render(notes,[], 'day',{left:16,step:42,width:320}),{height:0,markup:''});
 '''
