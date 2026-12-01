@@ -1713,15 +1713,23 @@ class WorkbookStore:
                 continue
             if label == "总计":
                 log_rows[label] = data_row
-                totals = [cell_number(sheet.cell(data_row, col))
-                          if sheet.cell(data_row, col).value not in (None, "") else None for col in columns]
+                totals = [cell_number(sheet.cell(data_row, col), default=None) for col in columns]
                 break
             values = [cell_number(sheet.cell(data_row, col), rate=True)
                       if sheet.cell(data_row, col).value not in (None, "") else None for col in columns]
             series.append({"name": label, "values": values})
             log_rows[label] = data_row
         if not series:
-            return None
+            headline = clean_text(sheet.cell(header_row, 2).value)
+            if not any(metric in headline for metric in ("留存大定", "净大定")):
+                return None
+            # A retained-order block can have a total line without a version breakdown.
+            known = [i for i, total in enumerate(totals) if total is not None]
+            if not known:
+                return None
+            periods = [periods[i] for i in known]
+            columns = [columns[i] for i in known]
+            totals = [totals[i] for i in known]
         block_subject = clean_text(sheet.cell(row, 1).value)
         image_key = self._extract_chart_image(item, sheet, row, compact_text(target))
         return {
@@ -1788,17 +1796,17 @@ class WorkbookStore:
         return None
 
 
-_METRIC_SHEET_CACHE: "weakref.WeakKeyDictionary[Any, dict[str, dict[str, Any]]]" = weakref.WeakKeyDictionary()
+_METRIC_SHEET_CACHE = weakref.WeakKeyDictionary()
 
 
-def parse_metric_sheet(sheet: Any) -> dict[str, dict[str, Any]]:
+def parse_metric_sheet(sheet: Any, *, numeric_metrics_only: bool = False) -> dict[str, dict[str, Any]]:
     """Parse one metric sheet once per build.
 
     Dashboard modules only read the returned structure.  Caching by Worksheet
     identity avoids reparsing the same order/lock sheet for every subject and
     every period while allowing closed workbooks to be garbage-collected.
     """
-    cached = _METRIC_SHEET_CACHE.get(sheet)
+    cached = _METRIC_SHEET_CACHE.get(sheet, {}).get(numeric_metrics_only)
     if cached is not None:
         return cached
     period_label = _daily_period if grain_from_sheet(sheet.title) == "day" else display_period
@@ -1828,7 +1836,9 @@ def parse_metric_sheet(sheet: Any) -> dict[str, dict[str, Any]]:
                 continue
             cell = sheet.cell(row, offset)
             if current_stat == "数量" and category == "数量":
-                result[period]["metrics"][current_metric] = cell_number(cell)
+                value = cell_number(cell, default=None if numeric_metrics_only else 0.0)
+                if value is not None:
+                    result[period]["metrics"][current_metric] = value
             elif current_stat == "占比":
                 result[period]["structures"].setdefault(current_metric, []).append(
                     {"label": category, "share": cell_number(cell, rate=True), "count": None}
@@ -1842,5 +1852,5 @@ def parse_metric_sheet(sheet: Any) -> dict[str, dict[str, Any]]:
         for metric, rows in data["structures"].items():
             for entry in rows:
                 entry["count"] = counts.get((period, metric, entry["label"]))
-    _METRIC_SHEET_CACHE[sheet] = result
+    _METRIC_SHEET_CACHE.setdefault(sheet, {})[numeric_metrics_only] = result
     return result

@@ -212,6 +212,21 @@ def _aggregate_order_trend(store, members, grain, chart, order_data):
             "image_key": None}, sources
 
 
+def _retained_detail_trend(sheet):
+    periods, totals, versions = [], [], {}
+    for period, row in parse_metric_sheet(sheet, numeric_metrics_only=True).items():
+        total = _metric_value(row["metrics"], "留存大定", "净大定", default=None)
+        if total is None or not math.isfinite(total) or any(marker in period for marker in AGGREGATE_MARKERS):
+            continue
+        periods.append(period)
+        totals.append(total)
+        for option in row["structures"].get("版本", []):
+            versions.setdefault(option["label"], {})[period] = option["share"]
+    series = [{"name": name, "values": [shares.get(period, 0) for period in periods]}
+              for name, shares in versions.items()]
+    return {"periods": periods, "totals": totals, "series": series}
+
+
 def _lock_trend(lock_data: dict, periods: list[str], subject: Subject, grain: str) -> dict:
     """Build the lock-order trend from the subject's own lock sheet."""
     labels: list[str] = []
@@ -482,6 +497,8 @@ class OverviewModule:
             if members:
                 trend_data, member_sources = _aggregate_order_trend(store, members, grain, order_chart_data, order_data)
                 sources.extend(member_sources)
+            elif not order_chart:
+                trend_data = _retained_detail_trend(order_sheet)
             order_source = SourceRef(order_item.path.name, order_sheet.title, "大定与留存大定")
             lock_source = SourceRef(lock_item.path.name, lock_sheet.title, "交车锁单与已交付")
             order_chart_source = SourceRef(order_chart[0].path.name, order_chart[1].title, "留存大定趋势") if order_chart else order_source
@@ -492,6 +509,7 @@ class OverviewModule:
                 "metrics_by_period": _metrics_by_period(order_data, lock_data, periods, order_chart_data, lock_chart_data),
                 "lock": lock_data,
                 "order_trend": trend_data,
+                "order_trend_meta": "分代际留存大定占比" if members else ("图表Sheet" if order_chart else "车型明细Sheet"),
                 "lock_chart": lock_chart_data,
                 "order_chart_source": order_chart_source,
                 "lock_chart_source": lock_chart_source,
@@ -547,7 +565,7 @@ class OverviewModule:
                         *[kpi(label, value, "单", period, COLORS[index]) for index, (label, value) in enumerate(values)],
                     ],
                     "sections": [
-                        section("stacked_trend", f"{subject.name}{GRAIN_LABELS[grain]}度留存大定趋势", gd["order_trend"], "分代际留存大定占比" if members else "图表Sheet", "half", gd["order_chart_source"]),
+                        section("stacked_trend", f"{subject.name}{GRAIN_LABELS[grain]}度留存大定趋势", gd["order_trend"], gd["order_trend_meta"], "half", gd["order_chart_source"]),
                         section(
                             "stacked_trend",
                             f"{subject.name}{GRAIN_LABELS[grain]}度交车锁单趋势",

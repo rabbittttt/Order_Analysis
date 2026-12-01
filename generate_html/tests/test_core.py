@@ -493,6 +493,42 @@ class SubjectParsingTests(unittest.TestCase):
         self.assertEqual([row["count"] for row in first_share["data"]["rows"]], [5, 0])
         self.assertEqual([row["count"] for row in second_share["data"]["rows"]], [0, 4])
 
+    def test_retained_trend_uses_own_detail_when_chart_block_is_missing(self):
+        name = "智界 V9 2026款"
+        store = WorkbookStore(Path("."))
+        order, lock = Workbook(), Workbook()
+        for book, keyword in ((order, "大定"), (lock, "锁单")):
+            sheet = book.active
+            sheet.title = name + "by周"
+            sheet.append(["指标", "统计类型", "分类", "26WK01", "26WK02", "26WK03", "总计"])
+            store.items.append(WorkbookItem(Path(keyword + "选配比例.xlsx"), book))
+        order.active.append(["大定", "数量", "数量", 99, 10, 12, 121])
+        order.active.append(["净大定", "数量", "数量", 8, 0, None, 8])
+        order.active.append(["版本", "占比", "Max", .75, 0, None, .75])
+        order.active.append([None, None, "Ultra", .25, 0, None, .25])
+        lock.active.append(["交车锁单", "数量", "数量", 4, 0, 3, 7])
+        subject = Subject("g", name, "generation", "智界")
+
+        def trend():
+            view = OverviewModule().build(store, subject).views["week"]
+            return next(s for s in view["pages"]["26WK01"]["sections"] if "留存大定趋势" in s["title"])
+
+        section = trend()
+        self.assertEqual(section["source"]["sheet"], order.active.title)
+        self.assertEqual(section["data"]["periods"], ["26WK01", "26WK02"])
+        self.assertEqual(section["data"]["totals"], [8, 0])
+        self.assertEqual(section["data"]["series"], [
+            {"name": "Max", "values": [.75, 0]}, {"name": "Ultra", "values": [.25, 0]}])
+
+        chart = order.create_sheet("智界by周图表")
+        chart.append([name])
+        chart.append([None, name + "周净大定", "26WK01", "26WK02", "26WK03"])
+        chart.append([None, "总计", 9, 0, None])
+        section = trend()
+        self.assertEqual(section["source"]["sheet"], chart.title)
+        self.assertEqual(section["data"]["totals"], [9, 0])
+        self.assertEqual(section["data"]["series"], [])
+
     def test_overview_history_includes_day_week_month_and_matches_kpis(self):
         for name, kind in (("鸿蒙智行", "group"), ("问界", "brand"), ("问界 M9 2026款", "generation")):
             with self.subTest(subject=name):
