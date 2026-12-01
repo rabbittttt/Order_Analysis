@@ -40,7 +40,7 @@ class DashboardTemplateTests(unittest.TestCase):
             results = []
             try:
                 for mode in ("dynamic", "static"):
-                    for width in (1440, 768, 390, 245):
+                    for width in (2048, 1440, 768, 390, 245):
                         with self.subTest(mode=mode, width=width):
                             context = browser.new_context(viewport={"width": width, "height": 844}, has_touch=width <= 390, reduced_motion="reduce")
                             def route(request_route):
@@ -63,7 +63,7 @@ class DashboardTemplateTests(unittest.TestCase):
                             frame = page.frames[1]
                             frame.wait_for_function("document.querySelectorAll('[data-quick-generation]').length===10 && document.querySelector('#page').textContent.includes('100')")
                             def geometry():
-                                return frame.evaluate("""() => ({top:document.querySelector('.topbar').getBoundingClientRect().height,bottom:document.querySelector('.module-bar').getBoundingClientRect().bottom,brandBottom:document.querySelector(".brand").getBoundingClientRect().bottom,filtersBottom:document.querySelector(".topbar-end").getBoundingClientRect().bottom,quickTop:document.querySelector(".quick-generation-filter").getBoundingClientRect().top,quickBottom:document.querySelector(".quick-generation-filter").getBoundingClientRect().bottom,quickLeft:document.querySelector(".quick-generation-filter").getBoundingClientRect().left,quickWidth:document.querySelector(".quick-generation-filter").getBoundingClientRect().width,width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,rows:new Set([...document.querySelectorAll('[data-quick-generation]')].map(button=>button.getBoundingClientRect().top)).size})""")
+                                return frame.evaluate("""() => ({top:document.querySelector('.topbar').getBoundingClientRect().height,bottom:document.querySelector('.module-bar').getBoundingClientRect().bottom,toolsFit:document.querySelector(".topbar-end").scrollWidth<=document.querySelector(".topbar-end").clientWidth,filtersRight:document.querySelector(".filters").getBoundingClientRect().right,toolsRight:document.querySelector(".topbar-end").getBoundingClientRect().right,brandBottom:document.querySelector(".brand").getBoundingClientRect().bottom,filtersBottom:document.querySelector(".topbar-end").getBoundingClientRect().bottom,quickTop:document.querySelector(".quick-generation-filter").getBoundingClientRect().top,quickBottom:document.querySelector(".quick-generation-filter").getBoundingClientRect().bottom,quickLeft:document.querySelector(".quick-generation-filter").getBoundingClientRect().left,quickWidth:document.querySelector(".quick-generation-filter").getBoundingClientRect().width,width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,rows:new Set([...document.querySelectorAll('[data-quick-generation]')].map(button=>button.getBoundingClientRect().top)).size})""")
                             measured = geometry()
                             self.assertEqual(measured["top"], 64)
                             self.assertEqual(measured["bottom"], 121)
@@ -74,6 +74,8 @@ class DashboardTemplateTests(unittest.TestCase):
                             self.assertEqual(measured["quickLeft"], 8)
                             self.assertEqual(measured["quickWidth"], width - 16)
                             self.assertLessEqual(measured["scrollWidth"], width)
+                            if measured["toolsFit"]:
+                                self.assertAlmostEqual(measured["filtersRight"], measured["toolsRight"], delta=.5)
                             if artifacts:
                                 Path(artifacts).mkdir(parents=True, exist_ok=True)
                                 page.screenshot(path=str(Path(artifacts) / f"{mode}-{width}-initial.png"))

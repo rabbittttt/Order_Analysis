@@ -3327,7 +3327,7 @@ body {
   scrollbar-width:none;container-type:inline-size;
 }
 .planhub-embedded .topbar .topbar-end::-webkit-scrollbar {display:none}
-.planhub-embedded .topbar .top-actions {order:0;flex:0 0 auto}
+.planhub-embedded .topbar .top-actions {order:0;flex:0 0 auto;margin-inline-start:auto}
 .planhub-embedded .topbar .filters {
   grid-column:auto;grid-row:auto;flex:0 0 auto;width:max-content;min-width:0;
   grid-template-columns:min(180px,100cqw) min(140px,100cqw) min(180px,100cqw);
