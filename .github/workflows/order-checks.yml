@@ -38,12 +38,11 @@ jobs:
       - name: 比较标题栏和趋势图
         shell: pwsh
         env:
-          PREVIOUS: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # Update together with an intentional, locally reviewed visual change.
+          VISUAL_BASELINE: 73ceb08a6d18c193e4bee37081047b7d245ddcef
         run: |
-          $base = $env:PREVIOUS
-          if (-not $base -or $base -match '^0+$') { $base = 'HEAD^' }
           $env:PLAYWRIGHT_MODULE = "$env:RUNNER_TEMP/tools/node_modules/playwright"
-          node generate_html/tests/ui_visual_regression.cjs --baseline-ref $base --output-dir "$env:RUNNER_TEMP/order-visual"
+          node generate_html/tests/ui_visual_regression.cjs --baseline-ref $env:VISUAL_BASELINE --output-dir "$env:RUNNER_TEMP/order-visual"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

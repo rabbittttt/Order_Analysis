@@ -78,4 +78,4 @@ node --check templates\dashboard.js
 
 阅读热点按问题定位：Excel 合并查 core/excel.py 的 merge_source_sheets，源表格式查 core/excel_format.py 的 format_excel_cell；底表交互查 dashboard.js 的 renderRaw，批次切换查 synchronizeDataset。大体积离线 HTML 在浏览器中打开。
 
-视觉检查使用固定样例对比基准提交与当前模板并输出前后截图、差异图及 JSON。运行 node tests/ui_visual_regression.cjs --baseline-ref HEAD^ --output-dir <临时目录>。推送与拉取请求会上传 order-visual 供核对；有意调整样式时仍应检查差异图。
+视觉检查使用固定样例，CI 的基准提交保存在 `.github/workflows/order-checks.yml` 的 `VISUAL_BASELINE`。在 generate_html 目录运行 `node tests/ui_visual_regression.cjs --baseline-ref <基准提交> --output-dir <临时目录>`，核对桌面和手机的前后截图、悬停、焦点与差异图。确认差异均为预期后，先在本地提交模板，再将基准更新为该提交的完整 SHA，并将两笔提交一起推送。未更新基准的像素变化会持续报错。CI 上传 order-visual 供复核。
