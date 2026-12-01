@@ -51,6 +51,49 @@ class AutoSyncTests(unittest.TestCase):
                 self.assertEqual(schedule.observe(new, old, 60), (True, 0))
                 self.assertEqual(schedule.observe(new, new, 61), (False, 300))
 
+    def test_split_option_workbooks_trigger_refresh_and_merge_from_snapshot(self):
+        from openpyxl import Workbook
+        from core.excel import WorkbookStore, parse_metric_sheet
+        from core.sync import watched_workbook
+
+        original = source_signature(self.source)
+        first = self.source / '鸿蒙智行大定选配比例分析_2025.xlsx'
+        second = self.source / '鸿蒙智行大定选配比例分析_2026.xlsx'
+        def write(path, period, value):
+            book = Workbook()
+            sheet = book.active
+            sheet.title = '问界 M9 2026款by天'
+            sheet.append(['指标', '统计类型', '分类', period])
+            sheet.append(['净大定', '数量', '数量', value])
+            book.save(path)
+            book.close()
+        write(first, '2025-12-31', 14)
+        write(second, '2026-01-01', 25)
+        added = source_signature(self.source)
+        stamp = second.stat().st_mtime_ns + 2_000_000_000
+        os.utime(second, ns=(stamp, stamp))
+        edited = source_signature(self.source)
+        snapshot = self.root / 'snapshot'
+        snapshot.mkdir()
+        copy_stable_inputs(self.source, snapshot, edited)
+        store = WorkbookStore(snapshot)
+        store.load(exclude_names=BATCH_WORKBOOKS)
+        try:
+            _, sheet = store.find_subject_sheet('大定选配比例', '问界 M9 2026款', 'day')
+            values = {p: row['metrics']['留存大定'] for p, row in parse_metric_sheet(sheet).items()}
+            self.assertEqual(values, {'2025-12-31': 14, '2026-01-01': 25})
+        finally:
+            store.close()
+        second.unlink()
+        removed = source_signature(self.source)
+        for old, new in ((original, added), (added, edited), (edited, removed)):
+            schedule = RefreshSchedule()
+            self.assertEqual(schedule.observe(new, old, 0), (False, 60))
+            self.assertEqual(schedule.observe(new, old, 60), (True, 0))
+        self.assertTrue(watched_workbook('大定选配比例分析2022.xlsx'))
+        self.assertFalse(watched_workbook('鸿蒙智行销量数据汇总_2025.xlsx'))
+        self.assertFalse(watched_workbook('~$鸿蒙智行大定选配比例分析_2025.xlsx'))
+
     def test_stage_workbook_edit_waits_for_next_order_batch(self):
         stage = self.source / '小订及首销数据整理.xlsx'
         stage.write_bytes(b'previous')

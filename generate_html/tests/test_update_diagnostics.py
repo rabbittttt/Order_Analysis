@@ -36,3 +36,8 @@ class DiagnosticsTest(unittest.TestCase):
             self.assertFalse(report["watched_files"][0]["changed"])
             os.utime(book, ns=(stamp, stamp + 2_000_000_000))
             self.assertTrue(sample()["watched_files"][0]["changed"])
+            part = source / "鸿蒙智行锁单选配比例分析_2025.xlsx"
+            part.touch()
+            entry = next(row for row in sample()["watched_files"] if row["name"] == part.name)
+            self.assertTrue(entry["changed"])
+            self.assertEqual(entry["current_mtime_ns"], str(part.stat().st_mtime_ns))

@@ -493,6 +493,34 @@ class SubjectParsingTests(unittest.TestCase):
         self.assertEqual([row["count"] for row in first_share["data"]["rows"]], [5, 0])
         self.assertEqual([row["count"] for row in second_share["data"]["rows"]], [0, 4])
 
+    def test_overview_each_trend_has_its_own_continuous_calendar(self):
+        name = "智界 V9 2026款"
+        subject = Subject("v9", name, "generation", "智界")
+        for grain, suffix, labels in (
+            ("day", "天", ["2024-02-28", "2024-02-29", "2024-03-01", "2024-03-02"]),
+            ("week", "周", ["20WK52", "20WK53", "21WK01", "21WK02"]),
+            ("month", "月", ["25-11", "25-12", "26-01", "26-02"]),
+        ):
+            with self.subTest(grain=grain):
+                store = WorkbookStore(Path("."))
+                for report, metric, structure, periods in (
+                    ("大定", "净大定", "版本", [labels[0], labels[2]]),
+                    ("锁单", "交车锁单", "动力", [labels[1], labels[3]]),
+                ):
+                    book = Workbook()
+                    sheet = book.active
+                    sheet.title = name + "by" + suffix
+                    sheet.append(["指标", "统计类型", "分类", *periods])
+                    sheet.append([metric, "数量", "数量", 10, 20])
+                    sheet.append([structure, "占比", "选项", 1, 1])
+                    store.items.append(WorkbookItem(Path(report + "选配比例.xlsx"), book))
+                view = OverviewModule().build(store, subject).views[grain]
+                sections = next(iter(view["pages"].values()))["sections"]
+                self.assertEqual([s["data"]["periods"] for s in sections], [labels[:3], labels[1:]])
+                for s in sections:
+                    self.assertEqual(s["data"]["totals"], [10, 0, 20])
+                    self.assertEqual(s["data"]["series"][0]["values"], [1, 0, 1])
+
     def test_retained_trend_uses_own_detail_when_chart_block_is_missing(self):
         name = "智界 V9 2026款"
         store = WorkbookStore(Path("."))
@@ -515,10 +543,10 @@ class SubjectParsingTests(unittest.TestCase):
 
         section = trend()
         self.assertEqual(section["source"]["sheet"], order.active.title)
-        self.assertEqual(section["data"]["periods"], ["26WK01", "26WK02"])
-        self.assertEqual(section["data"]["totals"], [8, 0])
+        self.assertEqual(section["data"]["periods"], ["26WK01", "26WK02", "26WK03"])
+        self.assertEqual(section["data"]["totals"], [8, 0, 0])
         self.assertEqual(section["data"]["series"], [
-            {"name": "Max", "values": [.75, 0]}, {"name": "Ultra", "values": [.25, 0]}])
+            {"name": "Max", "values": [.75, 0, 0]}, {"name": "Ultra", "values": [.25, 0, 0]}])
 
         chart = order.create_sheet("智界by周图表")
         chart.append([name])
@@ -526,7 +554,7 @@ class SubjectParsingTests(unittest.TestCase):
         chart.append([None, "总计", 9, 0, None])
         section = trend()
         self.assertEqual(section["source"]["sheet"], chart.title)
-        self.assertEqual(section["data"]["totals"], [9, 0])
+        self.assertEqual(section["data"]["totals"], [9, 0, 0])
         self.assertEqual(section["data"]["series"], [])
 
     def test_overview_history_includes_day_week_month_and_matches_kpis(self):

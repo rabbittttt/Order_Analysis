@@ -148,13 +148,25 @@ def published_signature(runtime: Path) -> dict | None:
     return catalog.get("source_signature") if catalog is not None else None
 
 
+_ORDER_REPORT_STEMS = tuple(Path(name).stem.removeprefix("鸿蒙智行").casefold()
+                            for name in BATCH_WORKBOOKS if name != SALES_SUMMARY)
+
+
+def watched_workbook(name: str) -> bool:
+    filename = name.casefold()
+    if not filename.endswith(".xlsx") or filename.startswith("~$"):
+        return False
+    if "销量数据汇总" in filename:
+        return filename == SALES_SUMMARY.casefold()
+    return filename[:-5].removeprefix("鸿蒙智行").startswith(_ORDER_REPORT_STEMS)
+
+
 def refresh_key(signature):
     if signature is None:
         return None
     signature = compatible_signature(signature)
     # Compare mtimes by filename, including catalogs published by older services.
-    watched = {name.casefold() for name in BATCH_WORKBOOKS}
-    files = sorted((row[0].casefold(), row[2]) for row in signature["files"] if row[0].casefold() in watched)
+    files = sorted((name.casefold(), mtime) for name, _, mtime, *_ in signature["files"] if watched_workbook(name))
     return signature["directory"], files, signature.get("calculation_revision"), signature.get("campaign")
 
 

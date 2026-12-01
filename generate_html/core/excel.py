@@ -1721,15 +1721,12 @@ class WorkbookStore:
             log_rows[label] = data_row
         if not series:
             headline = clean_text(sheet.cell(header_row, 2).value)
-            if not any(metric in headline for metric in ("留存大定", "净大定")):
+            if not any(metric in headline for metric in ("留存大定", "净大定", "交车锁单")):
                 return None
-            # A retained-order block can have a total line without a version breakdown.
-            known = [i for i, total in enumerate(totals) if total is not None]
-            if not known:
+            # An order block can have a total line without a version breakdown.
+            if "总计" not in log_rows:
                 return None
-            periods = [periods[i] for i in known]
-            columns = [columns[i] for i in known]
-            totals = [totals[i] for i in known]
+
         block_subject = clean_text(sheet.cell(row, 1).value)
         image_key = self._extract_chart_image(item, sheet, row, compact_text(target))
         return {

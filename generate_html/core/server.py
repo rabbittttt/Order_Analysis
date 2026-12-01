@@ -21,7 +21,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from core.sync import BATCH_WORKBOOKS, CHECK_SECONDS, STABLE_SECONDS
+from core.sync import BATCH_WORKBOOKS, CHECK_SECONDS, STABLE_SECONDS, watched_workbook
 from core.revision import source_commit
 from core.annotations import create_annotations_router
 from core.config import apply_display_config, load_config
@@ -305,7 +305,17 @@ def create_app(
         previous = {row[0]: row[2] for row in (baseline or {}).get("files", [])}
         files = []
         if sync:
-            for name in BATCH_WORKBOOKS:
+            names = {name.casefold(): name for name in BATCH_WORKBOOKS}
+            for name in previous:
+                if watched_workbook(name):
+                    names[name.casefold()] = name
+            try:
+                for path in sorted(sync.source.iterdir()):
+                    if watched_workbook(path.name) and path.is_file() and not path.is_symlink():
+                        names[path.name.casefold()] = path.name
+            except OSError:
+                pass  # Still report the standard and previously published files.
+            for name in names.values():
                 try:
                     current = (sync.source / name).stat().st_mtime_ns
                 except FileNotFoundError:

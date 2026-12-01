@@ -3,11 +3,11 @@ from __future__ import annotations
 import logging
 import math
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from core.components import kpi, section
 from core.discovery import BRAND_ORDER
-from core.excel import AGGREGATE_MARKERS, latest_detail_period, GRAIN_LABELS, WorkbookStore, _source_date_range, compact_text, grain_from_sheet, is_aggregate_generation, parse_metric_sheet, sheet_subject, subject_parent, subject_type
+from core.excel import AGGREGATE_MARKERS, latest_detail_period, GRAIN_LABELS, WorkbookStore, _week_period, _source_date_range, compact_text, grain_from_sheet, is_aggregate_generation, parse_metric_sheet, sheet_subject, subject_parent, subject_type
 from core.model_identity import aggregate_members
 from core.models import Dashboard, SourceRef, Subject
 
@@ -187,7 +187,7 @@ def _aggregate_order_trend(store, members, grain, chart, order_data):
         chart = None
     aggregate_counts = {p: _metric_value(row["metrics"], "留存大定", "净大定", default=None)
                         for p, row in order_data.items()}
-    periods = chart["periods"] if chart else [p for p, count in aggregate_counts.items() if count is not None]
+    periods = chart["periods"] if chart else list(aggregate_counts)
     totals = chart["totals"] if chart else [aggregate_counts[p] for p in periods]
     children = []
     sources = []
@@ -212,14 +212,67 @@ def _aggregate_order_trend(store, members, grain, chart, order_data):
             "image_key": None}, sources
 
 
-def _retained_detail_trend(sheet):
+def _calendar_start(label, grain):
+    if grain == "week":
+        week = _week_period(label)
+        return week[1] if week else None
+    try:
+        if grain == "day":
+            return date.fromisoformat(label)
+        month = re.fullmatch(r"(\d{2}|\d{4})[-/年](\d{1,2})月?", label)
+        if month:
+            year = int(month[1])
+            return date(year + (2000 if len(month[1]) == 2 else 0), int(month[2]), 1)
+    except ValueError:
+        pass
+    return None
+
+
+def _continuous_trend(chart, grain):
+    if not chart or not chart.get("periods"):
+        return chart
+    periods = chart["periods"]
+    dated = {day: i for i, label in enumerate(periods) if (day := _calendar_start(label, grain)) is not None}
+    if not dated:
+        return chart
+    labels, indices = [], []
+    day, last = min(dated), max(dated)
+    month_format = "%Y-%m" if re.match(r"^\d{4}", periods[dated[day]]) else "%y-%m"
+    while True:
+        i = dated.get(day)
+        indices.append(i)
+        if i is not None:
+            labels.append(periods[i])
+        elif grain == "week":
+            year, week, _ = day.isocalendar()
+            labels.append(f"{year % 100:02d}WK{week:02d}")
+        else:
+            labels.append(day.strftime(month_format) if grain == "month" else day.isoformat())
+        if day == last:
+            break
+        if grain == "month":
+            day = date(day.year + (day.month == 12), day.month % 12 + 1, 1)
+        else:
+            day += timedelta(days=7 if grain == "week" else 1)
+
+    def aligned(values):
+        return [values[i] if i is not None and i < len(values) and values[i] is not None else 0 for i in indices]
+
+    result = {**chart, "periods": labels, "totals": aligned(chart["totals"]),
+              "series": [{**s, "values": aligned(s["values"])} for s in chart["series"]]}
+    if result != chart:
+        result["image_key"] = None
+    return result
+
+
+def _retained_detail_trend(order_data):
     periods, totals, versions = [], [], {}
-    for period, row in parse_metric_sheet(sheet, numeric_metrics_only=True).items():
+    for period, row in order_data.items():
         total = _metric_value(row["metrics"], "留存大定", "净大定", default=None)
-        if total is None or not math.isfinite(total) or any(marker in period for marker in AGGREGATE_MARKERS):
+        if any(marker in period for marker in AGGREGATE_MARKERS):
             continue
         periods.append(period)
-        totals.append(total)
+        totals.append(total if total is not None and math.isfinite(total) else 0)
         for option in row["structures"].get("版本", []):
             versions.setdefault(option["label"], {})[period] = option["share"]
     series = [{"name": name, "values": [shares.get(period, 0) for period in periods]}
@@ -474,21 +527,19 @@ class OverviewModule:
         for grain in ("day", "week", "month"):
             order_found = store.find_subject_sheet("大定选配比例", subject.name, grain)
             lock_found = store.find_subject_sheet("锁单选配比例", subject.name, grain)
-            if not order_found or not lock_found:
+            order_chart = store.find_chart_data("大定选配比例", subject.name, grain)
+            lock_chart = store.find_chart_data("锁单选配比例", subject.name, grain)
+            if not any((order_found, lock_found, order_chart, lock_chart)):
                 continue
-            order_item, order_sheet = order_found
-            lock_item, lock_sheet = lock_found
-            order_data = parse_metric_sheet(order_sheet)
-            lock_data = parse_metric_sheet(lock_sheet)
+            order_item, order_sheet = order_found or (None, None)
+            lock_item, lock_sheet = lock_found or (None, None)
+            order_data = parse_metric_sheet(order_sheet) if order_found else {}
+            lock_data = parse_metric_sheet(lock_sheet) if lock_found else {}
             periods = [
                 period
                 for period in order_data
                 if period in lock_data and not any(marker in str(period) for marker in AGGREGATE_MARKERS)
             ]
-            if not periods:
-                continue
-            order_chart = store.find_chart_data("大定选配比例", subject.name, grain)
-            lock_chart = store.find_chart_data("锁单选配比例", subject.name, grain)
             order_chart_data = None
             if order_chart:
                 order_chart_data = dict(order_chart[2])
@@ -498,25 +549,34 @@ class OverviewModule:
                 trend_data, member_sources = _aggregate_order_trend(store, members, grain, order_chart_data, order_data)
                 sources.extend(member_sources)
             elif not order_chart:
-                trend_data = _retained_detail_trend(order_sheet)
-            order_source = SourceRef(order_item.path.name, order_sheet.title, "大定与留存大定")
-            lock_source = SourceRef(lock_item.path.name, lock_sheet.title, "交车锁单与已交付")
+                trend_data = _retained_detail_trend(order_data)
+            order_source = SourceRef(order_item.path.name, order_sheet.title, "大定与留存大定") if order_found else None
+            lock_source = SourceRef(lock_item.path.name, lock_sheet.title, "交车锁单与已交付") if lock_found else None
             order_chart_source = SourceRef(order_chart[0].path.name, order_chart[1].title, "留存大定趋势") if order_chart else order_source
             lock_chart_source = SourceRef(lock_chart[0].path.name, lock_chart[1].title, "交车锁单趋势") if lock_chart else lock_source
-            lock_chart_data = lock_chart[2] if lock_chart else _lock_trend(lock_data, periods, subject, grain)
+            lock_chart_data = lock_chart[2] if lock_chart else _lock_trend(lock_data, list(lock_data), subject, grain)
+            trend_data = _continuous_trend(trend_data, grain)
+            lock_trend = _continuous_trend(lock_chart_data, grain)
+            trend_sections = []
+            if order_chart_source:
+                meta = "分代际留存大定占比" if members else ("图表Sheet" if order_chart else "车型明细Sheet")
+                trend_sections.append(section("stacked_trend", f"{subject.name}{GRAIN_LABELS[grain]}度留存大定趋势",
+                                             trend_data, meta, "half", order_chart_source))
+            if lock_chart_source:
+                trend_sections.append(section("stacked_trend", f"{subject.name}{GRAIN_LABELS[grain]}度交车锁单趋势",
+                                             lock_trend, "图表Sheet" if lock_chart else "车型明细Sheet", "half", lock_chart_source))
+            view_periods = periods or sorted(set(trend_data["periods"]) | set(lock_trend["periods"]))
+            if not view_periods:
+                continue
             grains_data[grain] = {
-                "periods": periods,
+                "periods": view_periods,
                 "metrics_by_period": _metrics_by_period(order_data, lock_data, periods, order_chart_data, lock_chart_data),
                 "lock": lock_data,
-                "order_trend": trend_data,
-                "order_trend_meta": "分代际留存大定占比" if members else ("图表Sheet" if order_chart else "车型明细Sheet"),
-                "lock_chart": lock_chart_data,
-                "order_chart_source": order_chart_source,
-                "lock_chart_source": lock_chart_source,
+                "trend_sections": trend_sections,
                 "order_source": order_source,
                 "lock_source": lock_source,
             }
-            sources.extend([order_source, lock_source])
+            sources.extend(s for s in (order_source, lock_source) if s)
             if order_chart:
                 sources.append(SourceRef(order_chart[0].path.name, order_chart[1].title, "留存大定趋势"))
             if lock_chart:
@@ -543,6 +603,9 @@ class OverviewModule:
             pages = {}
             lock_share_issues: list[tuple[str, str, tuple[str, ...]]] = []
             for period in periods:
+                if period not in gd["metrics_by_period"]:
+                    pages[period] = {"kpis": [], "sections": list(gd["trend_sections"])}
+                    continue
                 lock = lock_data[period]
                 values = gd["metrics_by_period"][period].items()
                 channels = lock["structures"].get("门店类型", [])
@@ -565,12 +628,7 @@ class OverviewModule:
                         *[kpi(label, value, "单", period, COLORS[index]) for index, (label, value) in enumerate(values)],
                     ],
                     "sections": [
-                        section("stacked_trend", f"{subject.name}{GRAIN_LABELS[grain]}度留存大定趋势", gd["order_trend"], gd["order_trend_meta"], "half", gd["order_chart_source"]),
-                        section(
-                            "stacked_trend",
-                            f"{subject.name}{GRAIN_LABELS[grain]}度交车锁单趋势",
-                            gd["lock_chart"], "图表Sheet", "half", gd["lock_chart_source"],
-                        ),
+                        *gd["trend_sections"],
                         section("bars", "门店渠道订单量", {"color": "green", "rows": channels}, "交车锁单数量", "half", gd["lock_source"]),
                         section("history_table", "经营指标趋势", {"granularities": history_options, "default": grain}, "全部明细周期 · 环比涨跌幅", "full", gd["order_source"]),
                     ],
