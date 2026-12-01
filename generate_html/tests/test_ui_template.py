@@ -63,24 +63,29 @@ class DashboardTemplateTests(unittest.TestCase):
                             frame = page.frames[1]
                             frame.wait_for_function("document.querySelectorAll('[data-quick-generation]').length===10 && document.querySelector('#page').textContent.includes('100')")
                             def geometry():
-                                return frame.evaluate("""() => ({top:document.querySelector('.topbar').getBoundingClientRect().height,bottom:document.querySelector('.module-bar').getBoundingClientRect().bottom,width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,rows:new Set([...document.querySelectorAll('[data-quick-generation]')].map(button=>button.getBoundingClientRect().top)).size})""")
+                                return frame.evaluate("""() => ({top:document.querySelector('.topbar').getBoundingClientRect().height,bottom:document.querySelector('.module-bar').getBoundingClientRect().bottom,brandBottom:document.querySelector(".brand").getBoundingClientRect().bottom,filtersBottom:document.querySelector(".topbar-end").getBoundingClientRect().bottom,quickTop:document.querySelector(".quick-generation-filter").getBoundingClientRect().top,quickBottom:document.querySelector(".quick-generation-filter").getBoundingClientRect().bottom,quickLeft:document.querySelector(".quick-generation-filter").getBoundingClientRect().left,quickWidth:document.querySelector(".quick-generation-filter").getBoundingClientRect().width,width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,rows:new Set([...document.querySelectorAll('[data-quick-generation]')].map(button=>button.getBoundingClientRect().top)).size})""")
                             measured = geometry()
                             self.assertEqual(measured["top"], 64)
                             self.assertEqual(measured["bottom"], 121)
                             self.assertEqual(measured["rows"], 1)
+                            self.assertLessEqual(measured["brandBottom"], measured["quickTop"])
+                            self.assertLessEqual(measured["filtersBottom"], measured["quickTop"])
+                            self.assertLessEqual(measured["quickBottom"], 64)
+                            self.assertEqual(measured["quickLeft"], 8)
+                            self.assertEqual(measured["quickWidth"], width - 16)
                             self.assertLessEqual(measured["scrollWidth"], width)
                             if artifacts:
                                 Path(artifacts).mkdir(parents=True, exist_ok=True)
                                 page.screenshot(path=str(Path(artifacts) / f"{mode}-{width}-initial.png"))
                             for selector in ("#subjectSelect", "#grainSelect button:not(:disabled)", "#periodSelect"):
                                 frame.locator(selector).first.focus()
-                                self.assertTrue(frame.evaluate("""() => {const a=document.activeElement.getBoundingClientRect(),b=document.querySelector('.topbar-tools').getBoundingClientRect();return a.left>=b.left-.5 && a.right<=b.right+.5 && a.top>=0 && a.bottom<=64}"""), selector)
+                                self.assertTrue(frame.evaluate("""() => {const a=document.activeElement.getBoundingClientRect(),b=document.querySelector('.topbar-end').getBoundingClientRect();return a.left>=b.left-.5 && a.right<=b.right+.5 && a.top>=0 && a.bottom<=64}"""), selector)
                             buttons = frame.locator("[data-quick-generation]")
                             buttons.first.focus()
                             for index in range(len(names)):
-                                focused = frame.evaluate("""() => {const button=document.activeElement,strip=document.querySelector('.topbar-tools'),a=button.getBoundingClientRect(),b=strip.getBoundingClientRect();return {id:button.dataset.quickGeneration,visible:a.left>=b.left-.5 && a.right<=b.right+.5 && a.top>=0 && a.bottom<=64,height:a.height}}""")
+                                focused = frame.evaluate("""() => {const button=document.activeElement,strip=document.querySelector('.quick-generation-list'),a=button.getBoundingClientRect(),b=strip.getBoundingClientRect();return {id:button.dataset.quickGeneration,visible:a.left>=b.left-.5 && a.right<=b.right+.5 && a.top>=0 && a.bottom<=64,height:a.height}}""")
                                 self.assertTrue(focused["visible"], focused)
-                                self.assertGreaterEqual(focused["height"], 44)
+                                self.assertEqual(focused["height"], 24)
                                 if index + 1 < len(names):
                                     page.keyboard.press("Tab")
                             for index in range(len(names)):

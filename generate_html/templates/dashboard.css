@@ -3312,23 +3312,21 @@ body {
   :root {--font-title:20px}
 }
 
-/* Embedded dashboard shares the portal header baseline without changing standalone layout. */
+/* Embedded dashboard keeps its own two-row header aligned with the portal. */
 .planhub-embedded .topbar {
   height:64px;min-height:64px;max-height:64px;
-  grid-template-columns:auto minmax(0,1fr);grid-template-rows:44px;
-  gap:8px;padding:10px 8px;
+  grid-template-columns:auto minmax(0,1fr);grid-template-rows:32px 24px;
+  gap:0 8px;padding:4px 8px;
 }
 .planhub-embedded .topbar>.brand {grid-column:1;grid-row:1;white-space:nowrap}
-.planhub-embedded .topbar-tools {
-  grid-column:2;grid-row:1;display:flex;align-items:center;gap:8px;
-  min-width:0;height:44px;overflow-x:auto;overflow-y:hidden;
-  overscroll-behavior-x:contain;scrollbar-width:none;container-type:inline-size;
-}
-.planhub-embedded .topbar .topbar-main {display:contents}
+.planhub-embedded .topbar-tools,.planhub-embedded .topbar .topbar-main {display:contents}
 .planhub-embedded .topbar .topbar-end {
-  order:1;display:flex;flex:0 0 auto;align-items:center;gap:8px;
-  width:max-content;min-width:0;margin:0;
+  grid-column:2;grid-row:1;display:flex;align-items:center;justify-content:flex-start;gap:8px;
+  width:100%;height:32px;min-width:0;margin:0;
+  overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;
+  scrollbar-width:none;container-type:inline-size;
 }
+.planhub-embedded .topbar .topbar-end::-webkit-scrollbar {display:none}
 .planhub-embedded .topbar .top-actions {order:0;flex:0 0 auto}
 .planhub-embedded .topbar .filters {
   grid-column:auto;grid-row:auto;flex:0 0 auto;width:max-content;min-width:0;
@@ -3336,15 +3334,17 @@ body {
   overflow:visible;
 }
 .planhub-embedded .topbar .filters[data-mode=window] {grid-template-columns:repeat(2,min(180px,100cqw))}
-.planhub-embedded .topbar .filters select {height:44px}
-.planhub-embedded .topbar .segments {height:44px}
-.planhub-embedded .topbar .segments button {min-height:40px}
+.planhub-embedded .topbar .filters select {height:32px}
+.planhub-embedded .topbar .segments {height:32px}
+.planhub-embedded .topbar .segments button {min-height:28px}
 .planhub-embedded .topbar .quick-generation-filter {
-  grid-column:auto;grid-row:auto;flex:0 0 auto;width:max-content;max-width:none;
-  height:44px;min-height:44px;padding:0;align-items:center;
+  grid-column:1/-1;grid-row:2;width:100%;max-width:100%;
+  height:24px;min-height:24px;padding:0;align-items:center;
 }
 .planhub-embedded .topbar .quick-generation-list {
-  flex:0 0 auto;flex-flow:row nowrap;justify-content:flex-start;overflow:visible;
+  flex:1 1 auto;min-width:0;height:24px;flex-flow:row nowrap;
+  justify-content:flex-start;overflow-x:auto;overflow-y:hidden;
+  overscroll-behavior-x:contain;scrollbar-width:none;
 }
-.planhub-embedded .topbar .quick-generation-button {min-height:44px}
+.planhub-embedded .topbar .quick-generation-button {height:24px;min-height:24px;padding:2px 6px}
 .planhub-embedded .module-bar {height:57px;min-height:57px;max-height:57px}
