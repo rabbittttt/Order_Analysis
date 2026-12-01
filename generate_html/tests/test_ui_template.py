@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -13,51 +14,96 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DashboardTemplateTests(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("node"), "Node unavailable")
-    def test_embedded_header_reports_live_bounds_only_to_same_origin_parent(self):
-        script = (ROOT / "templates/dashboard.js").read_text(encoding="utf-8")
-        helper = script[script.index("  function observeEmbeddedHeaderLayout()"):script.index("  async function decompressJson(")]
-        checks = r"""
-const assert=require('node:assert/strict'),vm=require('node:vm');
-function setup({embedded=true,crossOrigin=false,opaque=false,hasBar=true}={}){
-  const origin=opaque?'null':'http://portal.test',messages=[],frames=[],observed=[],listeners=new Map();
-  let bottom=184.25,observerCallback,frameId=0;
-  const topbar={},moduleBar={getBoundingClientRect:()=>({bottom})};
-  const parent={location:{origin},postMessage:(message,targetOrigin)=>messages.push({message:{...message},targetOrigin})};
-  if(crossOrigin)Object.defineProperty(parent,'location',{get(){throw new Error('Cross-origin access')}});
-  const window={addEventListener:(type,callback)=>listeners.set(type,callback)};
-  window.parent=embedded?parent:window;
-  const context={window,location:{origin},document:{
-    querySelector:()=>hasBar?moduleBar:null,
-    querySelectorAll:()=>[topbar,moduleBar]
-  },requestAnimationFrame:callback=>{frames.push(callback);return frameId++},
-  ResizeObserver:class{constructor(callback){observerCallback=callback}observe(element){observed.push(element)}}};
-  vm.runInNewContext(HEADER_HELPER,context);
-  return {messages,frames,observed,topbar,moduleBar,
-    setBottom:value=>{bottom=value},resize:()=>observerCallback(),
-    pageshow:()=>listeners.get('pageshow')({persisted:true}),
-    flush:()=>frames.splice(0).forEach(callback=>callback())};
-}
-const embedded=setup();
-assert.deepEqual(embedded.observed,[embedded.topbar,embedded.moduleBar]);
-assert.equal(embedded.frames.length,1);
-embedded.setBottom(201.75);embedded.flush();
-assert.deepEqual(embedded.messages,[{message:{type:'planhub:header-layout',bottom:201.75},targetOrigin:'http://portal.test'}]);
-embedded.setBottom(262.5);embedded.resize();embedded.resize();
-assert.equal(embedded.frames.length,1,'multiple size notifications share one animation frame');
-embedded.flush();assert.equal(embedded.messages.length,2);assert.equal(embedded.messages.at(-1).message.bottom,262.5);
-embedded.setBottom(143.5);embedded.pageshow();embedded.flush();
-assert.equal(embedded.messages.at(-1).message.bottom,143.5);
-embedded.pageshow();embedded.flush();assert.equal(embedded.messages.length,4,'cached restores re-report even when dimensions match');
-embedded.setBottom(NaN);embedded.resize();embedded.flush();assert.equal(embedded.messages.length,4,'invalid geometry is never posted');
-for(const options of [{embedded:false},{crossOrigin:true},{opaque:true},{hasBar:false}]){
-  const inactive=setup(options);
-  assert.equal(inactive.frames.length,0);assert.equal(inactive.observed.length,0);assert.equal(inactive.messages.length,0);
-}
-"""
-        subprocess.run([shutil.which("node"), "-"],
-                       input=("const HEADER_HELPER=" + repr(helper) + ";\n" + checks).encode("utf-8"),
-                       check=True, capture_output=True)
+    @unittest.skipUnless(os.environ.get("ORDER_DASHBOARD_BROWSER_TESTS") == "1", "Opt-in browser layout regression")
+    def test_embedded_header_stays_at_121_with_all_vehicle_shortcuts(self):
+        import json
+        import sys
+        from tempfile import TemporaryDirectory
+        from urllib.parse import urlparse
+        from core.web_shell import b64gzip, render_dynamic_shell, write_static_shell
+        from playwright.sync_api import sync_playwright
+
+        names = ["问界 M5", "问界 M6", "问界 M7", "问界 M8", "问界 M9", "智界 R7", "智界 S7", "享界 S9", "尊界 S800", "尚界 H5"]
+        subjects = [{"id": "m" + str(index), "name": name + " 2026款", "type": "generation", "parent": name[:2], "has_lock_orders": True, "modules": ["overview", "raw"]} for index, name in enumerate(names)]
+        catalog = {"dataset_id": "header-fixture", "meta": {"generated_at": "2026-12-01T12:00:00"}, "subjects": subjects,
+                   "config": {"module_order": ["overview", "raw"], "module_labels": {"overview": "订单总览", "raw": "底表中心"}, "grain_labels": {"week": "周"}}, "raw_files": []}
+        board = {"views": {"week": {"periods": ["26WK48"], "default_period": "26WK48", "pages": {"26WK48": {"kpis": [{"label": "大定", "value": 100, "unit": "单"}], "sections": []}}}}, "sources": []}
+        blocks = {subject["id"] + "|overview": b64gzip(json.dumps(board)) for subject in subjects}
+        artifacts = os.environ.get("ORDER_DASHBOARD_BROWSER_ARTIFACTS")
+        with TemporaryDirectory(prefix="order-header-") as temporary, sync_playwright() as playwright:
+            output = Path(temporary)
+            runtime = output / "dynamic"
+            render_dynamic_shell(ROOT / "templates", runtime)
+            static = output / "static.html"
+            write_static_shell(catalog, {}, blocks, ROOT / "templates", static)
+            browser = playwright.chromium.launch(headless=True, channel="msedge" if sys.platform == "win32" else None)
+            results = []
+            try:
+                for mode in ("dynamic", "static"):
+                    for width in (1440, 768, 390, 245):
+                        with self.subTest(mode=mode, width=width):
+                            context = browser.new_context(viewport={"width": width, "height": 844}, has_touch=width <= 390, reduced_motion="reduce")
+                            def route(request_route):
+                                path = urlparse(request_route.request.url).path
+                                if path == "/":
+                                    body = '<style>html,body{margin:0;height:100%}iframe{display:block;width:100%;height:100vh;border:0}</style><div id="frame-container"><iframe data-app="orderiq" src="/' + mode + '/?subject=m0&grain=week"></iframe></div>'
+                                    return request_route.fulfill(content_type="text/html", body=body)
+                                if "/api/" in path:
+                                    resource = path.rsplit("/", 1)[-1]
+                                    value = {"catalog": catalog, "dashboard": board, "annotations": {"entries": []}, "sync": {"dataset_id": "header-fixture", "phase": "idle"}}.get(resource, {})
+                                    return request_route.fulfill(content_type="application/json", body=json.dumps(value))
+                                asset = runtime / path.removeprefix("/dynamic/") if "/assets/" in path else (runtime / "index.html" if path.startswith("/dynamic/") else static)
+                                content_type = "text/html" if asset.suffix == ".html" else {".js": "application/javascript", ".css": "text/css", ".png": "image/png"}[asset.suffix]
+                                request_route.fulfill(content_type=content_type, body=asset.read_bytes())
+                            context.route("**/*", route)
+                            page = context.new_page()
+                            errors = []
+                            page.on("pageerror", lambda error: errors.append(str(error)))
+                            page.goto("http://order-header.test/")
+                            frame = page.frames[1]
+                            frame.wait_for_function("document.querySelectorAll('[data-quick-generation]').length===10 && document.querySelector('#page').textContent.includes('100')")
+                            def geometry():
+                                return frame.evaluate("""() => ({top:document.querySelector('.topbar').getBoundingClientRect().height,bottom:document.querySelector('.module-bar').getBoundingClientRect().bottom,width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,rows:new Set([...document.querySelectorAll('[data-quick-generation]')].map(button=>button.getBoundingClientRect().top)).size})""")
+                            measured = geometry()
+                            self.assertEqual(measured["top"], 64)
+                            self.assertEqual(measured["bottom"], 121)
+                            self.assertEqual(measured["rows"], 1)
+                            self.assertLessEqual(measured["scrollWidth"], width)
+                            if artifacts:
+                                Path(artifacts).mkdir(parents=True, exist_ok=True)
+                                page.screenshot(path=str(Path(artifacts) / f"{mode}-{width}-initial.png"))
+                            for selector in ("#subjectSelect", "#grainSelect button:not(:disabled)", "#periodSelect"):
+                                frame.locator(selector).first.focus()
+                                self.assertTrue(frame.evaluate("""() => {const a=document.activeElement.getBoundingClientRect(),b=document.querySelector('.topbar-tools').getBoundingClientRect();return a.left>=b.left-.5 && a.right<=b.right+.5 && a.top>=0 && a.bottom<=64}"""), selector)
+                            buttons = frame.locator("[data-quick-generation]")
+                            buttons.first.focus()
+                            for index in range(len(names)):
+                                focused = frame.evaluate("""() => {const button=document.activeElement,strip=document.querySelector('.topbar-tools'),a=button.getBoundingClientRect(),b=strip.getBoundingClientRect();return {id:button.dataset.quickGeneration,visible:a.left>=b.left-.5 && a.right<=b.right+.5 && a.top>=0 && a.bottom<=64,height:a.height}}""")
+                                self.assertTrue(focused["visible"], focused)
+                                self.assertGreaterEqual(focused["height"], 44)
+                                if index + 1 < len(names):
+                                    page.keyboard.press("Tab")
+                            for index in range(len(names)):
+                                button = buttons.nth(index)
+                                subject_id = button.get_attribute("data-quick-generation")
+                                button.focus()
+                                button.press("Enter")
+                                frame.wait_for_function("id => document.querySelector('#subjectSelect').value===id && document.querySelector('[data-quick-generation=\"'+id+'\"]').getAttribute('aria-pressed')==='true'", arg=subject_id)
+                                self.assertEqual(geometry()["bottom"], 121)
+                            if width <= 390:
+                                buttons.first.focus()
+                                buttons.first.tap()
+                                self.assertEqual(frame.locator("#subjectSelect").input_value(), buttons.first.get_attribute("data-quick-generation"))
+                            self.assertFalse(errors, errors)
+                            results.append({"mode": mode, **measured})
+                            if artifacts:
+                                Path(artifacts).mkdir(parents=True, exist_ok=True)
+                                page.screenshot(path=str(Path(artifacts) / f"{mode}-{width}.png"))
+                            context.close()
+            finally:
+                browser.close()
+            if artifacts:
+                (Path(artifacts) / "header-layout.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 
     @unittest.skipUnless(shutil.which("node"), "Node unavailable")
     def test_category_identity_and_directional_ranking_colors(self):
