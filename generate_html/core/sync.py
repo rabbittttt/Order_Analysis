@@ -18,7 +18,7 @@ from .data_paths import SALES_SUMMARY, SalesSummaryRefreshing, dynamic_log_direc
 from .model_identity import PINNED_CAMPAIGN, STAGE_SOURCE_NAME, CampaignNotPublished, campaign_edition
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECK_SECONDS = 300
+CHECK_SECONDS = 60
 STABLE_SECONDS = 60
 SALES_REFRESH_RETRY = 75  # Worker deferred publication until the sales workbook is ready.
 BATCH_WORKBOOKS = (

@@ -30,7 +30,7 @@ class AutoSyncTests(unittest.TestCase):
         legacy = dict(original, calculation_revision="e8fca40d73623efd5dcb5d4ac530d8f3cb1b2ed0aaa40696227156559d669abc")
         equivalent = dict(original, calculation_revision="data-v2:a42880c28cc0cb737ade5eacf88c0449d871ef54a20da55b17064ebeb1269d64")
         schedule = RefreshSchedule()
-        self.assertEqual(schedule.observe(equivalent, legacy, 0), (False, 300))
+        self.assertEqual(schedule.observe(equivalent, legacy, 0), (False, 60))
         for before, after in (
             (legacy, dict(equivalent, calculation_revision="data-v2:changed")),
             (dict(legacy, calculation_revision="unknown-release"), equivalent),
@@ -49,7 +49,7 @@ class AutoSyncTests(unittest.TestCase):
                 self.assertEqual(schedule.observe(new, old, 0), (False, 60))
                 self.assertEqual(schedule.observe(new, old, 59), (False, 1))
                 self.assertEqual(schedule.observe(new, old, 60), (True, 0))
-                self.assertEqual(schedule.observe(new, new, 61), (False, 300))
+                self.assertEqual(schedule.observe(new, new, 61), (False, 60))
 
     def test_split_option_workbooks_trigger_refresh_and_merge_from_snapshot(self):
         from openpyxl import Workbook
@@ -102,14 +102,14 @@ class AutoSyncTests(unittest.TestCase):
         stamp = stage.stat().st_mtime_ns + 2_000_000_000
         os.utime(stage, ns=(stamp, stamp))
         schedule = RefreshSchedule()
-        self.assertEqual(schedule.observe(source_signature(self.source), published, 0), (False, 300))
+        self.assertEqual(schedule.observe(source_signature(self.source), published, 0), (False, 60))
 
         rhythm = self.source / '鸿蒙智行首销期订单节奏.xlsx'
         stamp = rhythm.stat().st_mtime_ns + 2_000_000_000
         os.utime(rhythm, ns=(stamp, stamp))
         current = source_signature(self.source)
-        self.assertEqual(schedule.observe(current, published, 300), (False, 60))
-        self.assertEqual(schedule.observe(current, published, 360), (True, 0))
+        self.assertEqual(schedule.observe(current, published, 60), (False, 60))
+        self.assertEqual(schedule.observe(current, published, 120), (True, 0))
         snapshot = self.root / 'snapshot'
         snapshot.mkdir()
         copy_stable_inputs(self.source, snapshot, current)
@@ -124,15 +124,15 @@ class AutoSyncTests(unittest.TestCase):
         old["ready"] = [0, 1, 1]  # Previously published catalog.
         schedule = RefreshSchedule()
         (self.source / "临时备份.xlsx").write_bytes(b"other")
-        self.assertEqual(schedule.observe(source_signature(self.source), old, 0), (False, 300))
+        self.assertEqual(schedule.observe(source_signature(self.source), old, 0), (False, 60))
         stamp = self.book.stat().st_mtime_ns
         os.utime(self.book, ns=(stamp, stamp + 2_000_000_000))
         new = source_signature(self.source)
-        self.assertEqual(schedule.observe(new, old, 300), (False, 60))
+        self.assertEqual(schedule.observe(new, old, 60), (False, 60))
         os.utime(self.book, ns=(stamp, stamp + 4_000_000_000))
         new = source_signature(self.source)
-        self.assertEqual(schedule.observe(new, old, 360), (False, 60))
-        self.assertEqual(schedule.observe(new, old, 420), (True, 0))
+        self.assertEqual(schedule.observe(new, old, 120), (False, 60))
+        self.assertEqual(schedule.observe(new, old, 180), (True, 0))
 
     def test_checks_only_metadata_and_detects_add_edit_delete(self):
         read_bytes = Path.read_bytes
@@ -151,7 +151,7 @@ class AutoSyncTests(unittest.TestCase):
             schedule = RefreshSchedule()
             self.assertEqual(schedule.observe(current, before, 0), (False, 60))
             self.assertEqual(schedule.observe(current, before, 60), (True, 0))
-            self.assertEqual(schedule.observe(current, current, 61), (False, 300))
+            self.assertEqual(schedule.observe(current, current, 61), (False, 60))
             before = current
             (self.source / 'extra.xlsx').write_text('new')
             self.assertNotEqual(source_signature(self.source), before)
