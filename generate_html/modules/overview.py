@@ -265,18 +265,18 @@ def _continuous_trend(chart, grain):
     return result
 
 
-def _retained_detail_trend(order_data):
-    periods, totals, versions = [], [], {}
+def _retained_detail_trend(order_data, dimension):
+    periods, totals, shares_by_option = [], [], {}
     for period, row in order_data.items():
         total = _metric_value(row["metrics"], "留存大定", "净大定", default=None)
         if any(marker in period for marker in AGGREGATE_MARKERS):
             continue
         periods.append(period)
         totals.append(total if total is not None and math.isfinite(total) else 0)
-        for option in row["structures"].get("版本", []):
-            versions.setdefault(option["label"], {})[period] = option["share"]
+        for option in row["structures"].get(dimension, []):
+            shares_by_option.setdefault(option["label"], {})[period] = option["share"]
     series = [{"name": name, "values": [shares.get(period, 0) for period in periods]}
-              for name, shares in versions.items()]
+              for name, shares in shares_by_option.items()]
     return {"periods": periods, "totals": totals, "series": series}
 
 
@@ -533,12 +533,18 @@ class OverviewModule:
             if order_chart:
                 order_chart_data = dict(order_chart[2])
                 order_chart_data["headline"] = str(order_chart_data.get("headline") or "").replace("净大定", "留存大定")
+            power_breakdown = subject.type in ("group", "brand")
             trend_data = order_chart_data
             if members:
                 trend_data, member_sources = _aggregate_order_trend(store, members, grain, order_chart_data, order_data)
                 sources.extend(member_sources)
             elif not order_chart:
-                trend_data = _retained_detail_trend(order_data)
+                trend_data = _retained_detail_trend(order_data, "动力" if power_breakdown else "版本")
+            elif power_breakdown:
+                # Legacy chart blocks have series names but no dimension field.
+                power_names = {"增程", "纯电", "增程式", "纯电动", "混动", "插混", "插电混动", "燃油"}
+                if not all(compact_text(s["name"]) in power_names for s in trend_data["series"]):
+                    trend_data = {**trend_data, "series": [], "image_key": None}
             order_source = SourceRef(order_item.path.name, order_sheet.title, "大定与留存大定") if order_found else None
             lock_source = SourceRef(lock_item.path.name, lock_sheet.title, "交车锁单与已交付") if lock_found else None
             order_chart_source = SourceRef(order_chart[0].path.name, order_chart[1].title, "留存大定趋势") if order_chart else order_source

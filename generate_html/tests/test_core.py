@@ -599,6 +599,45 @@ class SubjectParsingTests(unittest.TestCase):
                     self.assertEqual(rows[-1][1::2], [item["value"] for item in page["kpis"]])
                 self.assertEqual(history["granularities"]["day"]["rows"][0][1::2], [110, 120, 110, 120])
 
+    def test_group_and_brand_retained_bars_use_order_power_shares(self):
+        for name, kind in (("鸿蒙智行", "group"), ("智界", "brand"), ("智界 V9 2026款", "generation")):
+            with self.subTest(kind=kind):
+                order, lock = Workbook(), Workbook()
+                for book, metric, share in ((order, "净大定", .7), (lock, "交车锁单", .2)):
+                    sheet = book.active
+                    sheet.title = name + "by周"
+                    sheet.append(["指标", "统计类型", "分类", "26WK01"])
+                    sheet.append([metric, "数量", "数量", 40])
+                    sheet.append(["动力", "占比", "增程", share])
+                    sheet.append([None, None, "纯电", 1 - share])
+                    sheet.append(["版本", "占比", "Max", 1])
+                subject = Subject("test", name, kind)
+
+                def trends():
+                    store = WorkbookStore(Path("."))
+                    store.items = [WorkbookItem(Path("大定选配比例.xlsx"), order),
+                                   WorkbookItem(Path("锁单选配比例.xlsx"), lock)]
+                    page = OverviewModule().build(store, subject).views["week"]["pages"]["26WK01"]
+                    return [s["data"] for s in page["sections"] if s["kind"] == "stacked_trend"]
+
+                retained, locked = trends()
+                self.assertEqual(retained["totals"], [40])
+                self.assertEqual(retained["series"][0], {"name": "Max", "values": [1]} if kind == "generation"
+                                 else {"name": "增程", "values": [.7]})
+                self.assertEqual(locked["series"][0], {"name": "增程", "values": [.2]})
+                if kind == "generation":
+                    continue
+                chart = order.create_sheet(name + "by周图表")
+                chart.append([name])
+                chart.append([None, "留存大定", "26WK01"])
+                chart.append([None, "Max", 1])
+                chart.append([None, "总计", 38])
+                order.remove(order.active)
+                retained, _ = trends()
+                self.assertEqual((retained["series"], retained["totals"]), ([], [38]))
+                chart["B3"] = "纯电"
+                self.assertEqual(trends()[0]["series"], [{"name": "纯电", "values": [1]}])
+
     def test_brand_overview_prefers_detail_totals_for_net_order_and_delivery_lock(self):
         order_book = Workbook()
         order_sheet = order_book.active
