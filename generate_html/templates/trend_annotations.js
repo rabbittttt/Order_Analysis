@@ -64,6 +64,10 @@
     }
     const text = events[0].text.trim().replace(/\s+/g, " ");
     if (measure(text) <= available) return text;
+    if (events[0].source === "stage") {
+      const stage = text.match(/(小订开始|大定开始|首销结束)$/)?.[1];
+      if (stage) return [stage, stage.slice(0, 2)].find(label => measure(label) <= available) || "·";
+    }
     let suffix = "";
     for (const char of Array.from(text).reverse()) {
       if (measure(char + suffix) > available) break;
@@ -79,7 +83,7 @@
       const text = typeof note?.text === "string" ? note.text.trim() : "";
       if (!key || !text) continue;
       if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push({ date: note.date, text });
+      groups.get(key).push({ date: note.date, text, source: note.source });
     }
     if (!groups.size) return { height: 0, markup: "" };
 

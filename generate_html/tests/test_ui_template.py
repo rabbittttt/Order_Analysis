@@ -204,6 +204,8 @@ assert.deepEqual(changed,initial);
         if not node:
             self.skipTest('Node unavailable')
         script = (ROOT / 'templates/trend_annotations.js').read_text(encoding='utf-8')
+        dashboard = (ROOT / 'templates/dashboard.js').read_text(encoding='utf-8')
+        self.assertIn("...(subject()?.stage_annotations||[]).map(note=>({...note,source:'stage'}))", dashboard)
         checks = r'''
 const assert=require('assert'),render=window.TrendAnnotations.render;
 const notes=[
@@ -248,9 +250,9 @@ for(const width of [120,320,768]){
     assert(!result.markup.includes('<img'),'No injected markup');
   }
 }
-const visible = (text,step) => {
+const visible = (text,step,source) => {
   const periods=['2026-09-10','2026-09-11'];
-  const events=periods.map(date=>({date,text}));
+  const events=periods.map(date=>({date,text,source}));
   const result=render(events,periods,'day',{left:20,step,width:400});
   return result.markup.match(/<text[^>]*>(.*?)<\/text>/)[1];
 };
@@ -259,6 +261,17 @@ assert.equal(visible('教师节关单',52),'节关单');
 assert.equal(visible('教师节关单',40),'关单');
 assert.equal(visible('限时权益调整',40),'调整');
 assert.equal(visible('假期中秋关单',40),'关单');
+for(const [name,short] of [['小订开始','小订'],['大定开始','大定'],['首销结束','首销']]){
+  const full='车型 '+name;
+  assert.equal(visible(full,100,'stage'),full,'Stage labels retain the full name when it fits');
+  assert.equal(visible(full,66,'stage'),name,'Stage labels prefer the complete milestone');
+  assert.equal(visible(full,40,'stage'),short,'Narrow stage labels retain the phase identity');
+  assert.equal(visible(full,28,'stage'),'·','Stage labels do not show an ambiguous one-character suffix');
+  assert.equal(visible(full,40),name.slice(-2),'Manual labels keep taking the suffix even for milestone text');
+}
+const stageCount=render([{date:'2026-09-10',text:'车型 小订开始',source:'stage'},{date:'2026-09-10',text:'手动活动说明'}],['2026-09-10'],'day',{left:20,step:100,width:400});
+assert(stageCount.markup.includes('>2条</text>'),'Mixed-source events retain the event count');
+assert(stageCount.markup.includes('2026-09-10 车型 小订开始\n2026-09-10 手动活动说明'),'Counted events retain all full details');
 assert.equal(JSON.stringify(notes),original,'Rendering preserves source annotations');
 assert.deepEqual(render(notes,[], 'day',{left:16,step:42,width:320}),{height:0,markup:''});
 '''
