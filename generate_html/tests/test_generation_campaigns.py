@@ -151,9 +151,10 @@ class GenerationCampaignTests(TestCase):
                     with self.assertRaisesRegex(CampaignNotPublished, "请先.*发布"):
                         generation_records(shared)
                     headers = ["代际名", "二级代际名", "开始大定日期"]
-                    for revision, stage in [(1, ULTRA), (2, PRO)]:
+                    for revision, stage, title in [(1, ULTRA, "车型汇总"), (2, PRO, "阶段汇总")]:
                         rows = [headers, [PARENT, stage, "2024-05-03"]]
-                        data = {"sheets": [{"name": "车型汇总", "rows": rows}]}
+                        data = {"sheets": [{"name": "小订进度", "rows": [["代际名", "D1"], ["其他车型", 0]]},
+                                           {"name": title, "rows": rows}]}
                         db.execute("INSERT INTO publications VALUES(?,?)", (revision, json.dumps(data)))
                     db.execute("UPDATE draft SET published_revision=1")
                     db.commit()

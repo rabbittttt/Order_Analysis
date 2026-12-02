@@ -66,9 +66,10 @@ def _published_records(payload: bytes) -> list[dict]:
     edition = json.loads(payload)
     if edition.get("schemaVersion") != 1 or not edition.get("revision"):
         raise ValueError("小订与首销发布数据的版本无效")
-    summary = next((s for s in edition["sheets"] if s["name"] == "车型汇总"), None)
+    sheets = {sheet["name"]: sheet for sheet in edition["sheets"]}
+    summary = sheets.get("阶段汇总", sheets.get("车型汇总"))
     if not summary or not summary["rows"] or "代际名" not in summary["rows"][0]:
-        raise ValueError("小订与首销发布数据缺少车型汇总")
+        raise ValueError("小订与首销发布数据缺少有效的阶段汇总")
     records = _campaign_rows(iter(summary["rows"]))
     for record in records:
         for field in ("留资", "小订开始日期", "小订结束日期", "开始大定日期", "首销结束日期"):
