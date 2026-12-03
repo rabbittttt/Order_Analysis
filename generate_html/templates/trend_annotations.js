@@ -63,11 +63,17 @@
       return [count + "条", count].find(label => measure(label) <= available) || "·";
     }
     const text = events[0].text.trim().replace(/\s+/g, " ");
-    if (measure(text) <= available) return text;
     if (events[0].source === "stage") {
       const stage = text.match(/(小订开始|大定开始|首销结束)$/)?.[1];
-      if (stage) return [stage, stage.slice(0, 2)].find(label => measure(label) <= available) || "·";
+      if (stage) {
+        const year = text.match(/\b(20\d{2})(?!\d)/);
+        const model = year && text.slice(0, year.index).match(/[A-Za-z][A-Za-z0-9&/+.-]*\d[A-Za-z0-9&/+.-]*/);
+        const name = model ? model[0] + " " + year[1] : "";
+        const candidates = name ? [name + " " + stage, name + " " + stage.slice(0, 2), stage, stage.slice(0, 2)] : [text, stage, stage.slice(0, 2)];
+        return candidates.find(label => measure(label) <= available) || "·";
+      }
     }
+    if (measure(text) <= available) return text;
     let suffix = "";
     for (const char of Array.from(text).reverse()) {
       if (measure(char + suffix) > available) break;
@@ -115,7 +121,8 @@
       const distance = Math.min(previous ? marker.x - previous.x : Infinity, next ? next.x - marker.x : Infinity);
       const spacingWidth = Number.isFinite(distance) ? distance - gap : Infinity;
       const edgeWidth = 2 * Math.min(marker.x - 4, width - 4 - marker.x);
-      const maxWidth = Math.max(14, Math.min(120, edgeWidth, spacingWidth));
+      const labelLimit = marker.events.length === 1 && marker.events[0].source === "stage" ? 160 : 120;
+      const maxWidth = Math.max(14, Math.min(labelLimit, edgeWidth, spacingWidth));
       const label = compactLabel(marker.events, maxWidth - 2 * paddingX, measure);
       const boxWidth = Math.max(14, Math.min(maxWidth, measure(label) + paddingX * 2));
       const boxX = Math.max(4, Math.min(marker.x - boxWidth / 2, width - boxWidth - 4));

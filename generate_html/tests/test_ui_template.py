@@ -216,6 +216,7 @@ const notes=[
 ],original=JSON.stringify(notes);
 const decode=text=>text.replace(/&quot;|&#39;|&lt;|&gt;|&amp;/g,value=>({'&quot;':'"','&#39;':"'",'&lt;':'<','&gt;':'>','&amp;':'&'}[value]));
 const attribute=(markup,name)=>Number(markup.match(new RegExp(name+'="([\\d.]+)"'))[1]);
+const escapeForTest=text=>text.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const periods={day:['2026-11-10','2026-11-11','2026-11-17'],week:['26WK46','2026WK46','26WK47'],month:['2026-11']};
 for(const width of [120,320,768]){
   for(const grain of ['day','week','month']){
@@ -254,7 +255,7 @@ const visible = (text,step,source) => {
   const periods=['2026-09-10','2026-09-11'];
   const events=periods.map(date=>({date,text,source}));
   const result=render(events,periods,'day',{left:20,step,width:400});
-  return result.markup.match(/<text[^>]*>(.*?)<\/text>/)[1];
+  return decode(result.markup.match(/<text[^>]*>(.*?)<\/text>/)[1]);
 };
 assert.equal(visible('教师节关单',100),'教师节关单');
 assert.equal(visible('教师节关单',52),'节关单');
@@ -269,6 +270,22 @@ for(const [name,short] of [['小订开始','小订'],['大定开始','大定'],[
   assert.equal(visible(full,28,'stage'),'·','Stage labels do not show an ambiguous one-character suffix');
   assert.equal(visible(full,40),name.slice(-2),'Manual labels keep taking the suffix even for milestone text');
 }
+for(const [full,name,step,event] of [
+  ['问界 M5 2025款 小订开始','M5 2025',106,'小订开始'],
+  ['问界 M7 2024款 Ultra版 大定开始','M7 2024',106,'大定开始'],
+  ['问界 M9 Ultimate 2026款 大定开始','M9 2026',106,'大定开始'],
+  ['智界 Z7T 2026款 首销结束','Z7T 2026',116,'首销结束'],
+  ['问界 M9&M9U 2026款 第2阶段 小订开始','M9&M9U 2026',140,'小订开始']
+]){
+  assert.equal(visible(full,200,'stage'),name+' '+event,'Automatic model labels omit brand, model-year suffix and version details');
+  assert.equal(visible(full,step,'stage'),name+' '+event.slice(0,2),'Keep model and year with a two-character milestone when the full milestone does not fit');
+  assert.equal(visible(full,40,'stage'),event.slice(0,2),'Narrow markers retain the milestone identity');
+  const note=Object.freeze({date:'2026-09-10',text:full,source:'stage'});
+  const details=render([note],['2026-09-10'],'day',{left:20,step:200,width:400}).markup;
+  assert(details.includes('aria-label="2026-09-10 '+escapeForTest(full)+'"'),'Automatic labels preserve every original detail in the accessible tooltip');
+  assert(details.includes('<title>2026-09-10 '+escapeForTest(full)+'</title>'),'Native tooltip preserves brand, version and stage details');
+}
+assert.equal(visible('问界 M5 2025款',200),'问界 M5 2025款','Manual model text is not reformatted');
 const stageCount=render([{date:'2026-09-10',text:'车型 小订开始',source:'stage'},{date:'2026-09-10',text:'手动活动说明'}],['2026-09-10'],'day',{left:20,step:100,width:400});
 assert(stageCount.markup.includes('>2条</text>'),'Mixed-source events retain the event count');
 assert(stageCount.markup.includes('2026-09-10 车型 小订开始\n2026-09-10 手动活动说明'),'Counted events retain all full details');
