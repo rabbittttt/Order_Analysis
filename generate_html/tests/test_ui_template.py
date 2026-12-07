@@ -385,8 +385,11 @@ for(const missing of [{'累计直接大定数量':[100],'累计小订转大数�
  const unavailable=renderLaunch({periods:['D1'],metrics:missing});
  assert(!unavailable.includes('<rect data-rhythm-bar='));assert(unavailable.includes('尚未更新或不完整'));
 }
-const week=renderLaunch({periods:['W1','W2','W3'],metrics,grain:'week'});
+const dated=renderLaunch({periods:['D1','D2'],dates:['2026/8/3','26-08-04'],metrics:{'当日小订转大数量':[10,10],'当日直接大定数量':[30,20]} });
+assert(dated.includes('>08-03</tspan>'));assert(dated.includes('>08-04</tspan>'));
+const week=renderLaunch({periods:['W1','W2','W3'],dates:['25WK12','25WK13','25WK14'],metrics,grain:'week'});
 assert(week.includes('当周直接大定'));assert(!week.includes('当日'));assert(!week.includes('累计直接大定</span>'));
+assert(week.includes('>25WK12</tspan>'));assert(week.includes('>W1</tspan>'),'weekly axis should retain both Wn and the source week label');
 const rates=renderLaunch({periods:['D1','D2'],metrics:{'当日小订转大数量':[10,10],'当日直接大定数量':[30,20],'累计小订转化率':[.1,.2],'累计直接大定占比':[.75,50/70],'累计直接大定进度':[.6,1]}});
 assert(rates.includes('>20.0%</text>'));assert(rates.includes('71.4%'));assert(!rates.includes('>100.0%</text>'));assert(!rates.includes('累计直接大定进度\t'));
 const targets=[...rates.matchAll(/class="rhythm-day-hit"[^>]*aria-label="([^"]*)"/g)].map(match=>match[1]);

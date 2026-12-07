@@ -55,7 +55,19 @@ def _date_label(cell) -> str:
             return from_excel(value, epoch=cell.parent.parent.epoch).strftime("%Y-%m-%d")
         except (TypeError, ValueError, OverflowError):
             pass
-    return display_period(value, cell.number_format).split(" ", 1)[0]
+    text = display_period(value, cell.number_format).split(" ", 1)[0].strip()
+    normalized = text.replace("年", "-").replace("月", "-").replace("日", "")
+    normalized = normalized.replace("/", "-").replace(".", "-")
+    match = re.fullmatch(r"(\d{2}|\d{4})-(\d{1,2})-(\d{1,2})", normalized)
+    if match:
+        year = int(match.group(1))
+        if year < 100:
+            year += 2000
+        try:
+            return date(year, int(match.group(2)), int(match.group(3))).isoformat()
+        except ValueError:
+            pass
+    return text
 
 
 def _read_hourly(sheet) -> tuple[list[dict], str]:
@@ -227,9 +239,12 @@ class LaunchRhythmModule:
         cumulative_small_base = safe_rate(cumulative_small, cumulative_small_rate) if cumulative_small_rate > 0 else 0
         cumulative_direct = latest("累计直接大定数量")
         source_note = f"{'当周' if grain == 'week' else '当日'}直接大定 / {'当周' if grain == 'week' else '当日'}小订转大 · 数量不累计，小转大率和直接大定占比为累计口径"
-        matrix_rows = [[("当周直接大定占比" if grain == "week" and name == "每日直接大定占比" else name),
-                        *[f"{value * 100:.1f}%" if value is not None and any(word in name for word in ("率", "进度", "占比"))
-                          else value for value in values]] for name, values in metrics.items()]
+        date_row_label = "周期" if grain == "week" else "日期"
+        matrix_rows = [[date_row_label, *dates], *[
+            [("当周直接大定占比" if grain == "week" and name == "每日直接大定占比" else name),
+             *[f"{value * 100:.1f}%" if value is not None and any(word in name for word in ("率", "进度", "占比"))
+               else value for value in values]] for name, values in metrics.items()
+        ]]
         page = {
             "kpis": [
                 kpi("累计大定", cumulative_order, "单", periods[-1], "blue"),

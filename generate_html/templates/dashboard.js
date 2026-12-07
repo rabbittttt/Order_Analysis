@@ -147,8 +147,10 @@
   const rhythmLabelBox=(text,x,y,fontSize=RHYTHM_LAYOUT.fontSize)=>({left:x-rhythmTextWidth(text,fontSize)/2-2,right:x+rhythmTextWidth(text,fontSize)/2+2,top:y-fontSize-2,bottom:y+3});
   const rhythmAxisText=text=>String(text).replace(/^\d{4}-(\d{2})-(\d{2})$/, '$1-$2');
   const rhythmDateKey=value=>{
-    const match=String(value??'').trim().match(/^(\d{4}-\d{2}-\d{2})/);if(!match)return '';
-    const date=match[1],parsed=Date.parse(date+'T00:00:00Z');
+    const text=String(value??'').trim().replace(/[年月]/g,'-').replace(/[/.]/g,'-');
+    const match=text.match(/^(\d{2}|\d{4})-(\d{1,2})-(\d{1,2})/);if(!match)return '';
+    const year=Number(match[1])<100?2000+Number(match[1]):Number(match[1]);
+    const date=`${String(year).padStart(4,'0')}-${String(Number(match[2])).padStart(2,'0')}-${String(Number(match[3])).padStart(2,'0')}`,parsed=Date.parse(date+'T00:00:00Z');
     return Number.isFinite(parsed)&&new Date(parsed).toISOString().slice(0,10)===date?date:'';
   };
   const rhythmAxisMeta=(rows,kind)=>{
@@ -156,11 +158,12 @@
     const smallOrder=kind==='small-day'||kind==='cancel-day';
     const firstDate=smallOrder?dates.filter(Boolean).sort()[0]:'';
     return rows.map((row,index)=>{
-      const date=dates[index],label=rhythmAxisText(row.label);
+      const date=dates[index],rawDate=String(row.date??'').trim(),label=rhythmAxisText(row.label);
       const start=smallOrder&&(rhythmDateKey(row.stageStart)||firstDate);
       const offset=date&&start?(Date.parse(date)-Date.parse(start))/86400000:null;
       const stage=offset!==null&&offset>=0?'D'+(offset+1):row.stage||'';
-      return {date:date.slice(5),fullDate:date,stage,label};
+      const axisDate=date?date.slice(5):(rawDate&&rawDate!==label?rawDate:'');
+      return {date:axisDate,fullDate:date||rawDate,stage,label};
     });
   };
   const RHYTHM_AXIS_FONT_SIZE=RHYTHM_LAYOUT.fontSize,RHYTHM_AXIS_GAP=12;
@@ -293,7 +296,8 @@
   }
   function renderRhythmChart(spec){
     const legend=[...(spec.series||[]),...(spec.lines||[]).map(line=>({...line,line:true}))].map(item=>`<span><i${item.line?' class="line-key"':''} style="background:${item.color}"></i>${esc(item.label)}</span>`).join('');
-    return `<div class="rhythm-chart" data-rhythm-kind="${esc(spec.kind)}" data-rhythm-config="${esc(JSON.stringify(spec))}" style="--rhythm-frame-height:${RHYTHM_LAYOUT.frameHeight+(spec.rows.some(row=>rhythmDateKey(row.date))?10:0)}px" role="region" tabindex="0" aria-label="${esc(spec.title)}，可横向滚动">${renderRhythmSvg(spec)}</div><div class="legend rhythm-legend">${legend}</div>`;
+    const dualAxis=rhythmAxisMeta(spec.rows,spec.kind).some(meta=>meta.date&&meta.stage);
+    return `<div class="rhythm-chart" data-rhythm-kind="${esc(spec.kind)}" data-rhythm-config="${esc(JSON.stringify(spec))}" style="--rhythm-frame-height:${RHYTHM_LAYOUT.frameHeight+(dualAxis?10:0)}px" role="region" tabindex="0" aria-label="${esc(spec.title)}，可横向滚动">${renderRhythmSvg(spec)}</div><div class="legend rhythm-legend">${legend}</div>`;
   }
   let rhythmObserver=null;
   function bindRhythmCharts(){
@@ -1308,7 +1312,7 @@
     const smallRate=metrics["累计小订转化率"]||metrics["累计小转大率"]||null,bigRate=metrics["累计直接大定占比"]||null;
     const rows=periods.map((label,index)=>{
       const total=known(small[index])&&known(direct[index])?small[index]+direct[index]:null;
-      return {label,date:data.grain==='week'?'':data.dates?.[index],stage:/^D\d+$/i.test(label)?label:'',total,values:{small:small[index],direct:direct[index]},rates:{smallRate:smallRate?.[index],bigRate:bigRate?.[index]},tooltip:known(total)?`${label} · ${unit}直接大定 ${fmt(direct[index])} · ${unit}小订转大 ${fmt(small[index])} · 来源合计 ${fmt(total)}`:`${label} · ${unit}来源数据尚未更新或不完整，不按0绘制`};
+      return {label,date:data.dates?.[index],stage:/^[DW]\d+$/i.test(label)?label:'',total,values:{small:small[index],direct:direct[index]},rates:{smallRate:smallRate?.[index],bigRate:bigRate?.[index]},tooltip:known(total)?`${label} · ${unit}直接大定 ${fmt(direct[index])} · ${unit}小订转大 ${fmt(small[index])} · 来源合计 ${fmt(total)}`:`${label} · ${unit}来源数据尚未更新或不完整，不按0绘制`};
     });
     const lines=[];
     if(Array.isArray(smallRate)&&smallRate.length)lines.push({key:'smallRate',label:'累计小转大率（累计小转大÷总小订）',color:colors.indigo,digits:1});
