@@ -594,7 +594,7 @@
       for(const chart of charts){
         if(!chart.isConnected)continue;
         const previous=chart.querySelector('.stacked-chart,.original-chart'),scroll=previous?.scrollLeft||0,atEnd=previous&&previous.scrollWidth-previous.clientWidth-scroll<2;
-        chart.innerHTML=renderStackedTrend(sections[Number(chart.dataset.trendChart)].data);
+        chart.innerHTML=renderStackedTrendSection(sections[Number(chart.dataset.trendChart)]);
         const current=chart.querySelector('.stacked-chart,.original-chart');if(current)current.scrollLeft=atEnd?current.scrollWidth-current.clientWidth:scroll;
       }
       for(const button of toggles){button.textContent=trendAnnotationState.visible?'隐藏批注':'显示批注';button.setAttribute('aria-expanded',String(trendAnnotationState.visible));}
@@ -872,7 +872,7 @@
   }
   function renderSection(item,index,appendix=''){
     const pieBars=item.kind==='bars'&&item.title==='门店渠道订单量';
-    const renderer=pieBars?data=>renderPieChart(data,channelLineColor):({mix_trend:renderMixTrend,mix_combo_trend:renderMixTrend,channel_panel:renderChannelPanel,stacked_trend:renderStackedTrend,table:renderTable,bars:renderBars,donut:renderPieChart,structure_cards:renderStructureCards,funnel:renderFunnel,cohort_matrix:renderCohortMatrix,rank_cards:data=>renderRankCards(data,'',item.title==='各代际高频选配项'?5:null),rise_rank_cards:data=>renderRankCards(data,'rise'),drop_rank_cards:data=>renderRankCards(data,'drop'),rights:renderRights,fee_band_structure:renderFeeBandStructure,fee_period_bands:renderFeePeriodBands,fee_heatmap:renderFeeHeatmap,heat_table:renderTable,sku_heatmap:renderSkuHeatmap,combo_matrix:renderComboMatrix,tail_distribution:renderTailDistribution,launch_composite:renderLaunch,launch_hourly:renderLaunchHourly,matrix:renderTable,trend:renderTrend,hourly:renderHourly,small_order_rhythm:renderSmallOrderRhythm,cancel_cards:renderCancelCards,history_table:renderHistoryTable,daily_cancel:renderDailyCancel}[item.kind]||renderUnknown);
+    const renderer=pieBars?data=>renderPieChart(data,channelLineColor):({mix_trend:renderMixTrend,mix_combo_trend:renderMixTrend,channel_panel:renderChannelPanel,stacked_trend:()=>renderStackedTrendSection(item),table:renderTable,bars:renderBars,donut:renderPieChart,structure_cards:renderStructureCards,funnel:renderFunnel,cohort_matrix:renderCohortMatrix,rank_cards:data=>renderRankCards(data,'',item.title==='各代际高频选配项'?5:null),rise_rank_cards:data=>renderRankCards(data,'rise'),drop_rank_cards:data=>renderRankCards(data,'drop'),rights:renderRights,fee_band_structure:renderFeeBandStructure,fee_period_bands:renderFeePeriodBands,fee_heatmap:renderFeeHeatmap,heat_table:renderTable,sku_heatmap:renderSkuHeatmap,combo_matrix:renderComboMatrix,tail_distribution:renderTailDistribution,launch_composite:renderLaunch,launch_hourly:renderLaunchHourly,matrix:renderTable,trend:renderTrend,hourly:renderHourly,small_order_rhythm:renderSmallOrderRhythm,cancel_cards:renderCancelCards,history_table:renderHistoryTable,daily_cancel:renderDailyCancel}[item.kind]||renderUnknown);
     const annotationControls=item.kind==="stacked_trend" && item.data?.periods?.length;
     const chartId="trendChart"+index;
     const source=renderPanelSource(item,index);
@@ -1161,6 +1161,15 @@
     const clipId='mixPlot'+(renderMixTrend.nextId=(renderMixTrend.nextId||0)+1);
     const clippedBars=stackedShares?`<defs><clipPath id="${clipId}"><rect x="0" y="${g.top}" width="${g.width}" height="${plotHeight}"/></clipPath></defs><g clip-path="url(#${clipId})">${bars}</g>`:'';
     return `<div class="mix-trend-chart" style="--mix-chart-width:${chartWidth}px">${units}<div class="channel-chart-frame" style="grid-template-columns:${axisColumns};--channel-chart-height:${g.height}px">${leftAxis}<div class="channel-plot-scroll" tabindex="0"><svg width="${g.width}" height="${g.height}" viewBox="0 0 ${g.width} ${g.height}">${grid?`<g class="channel-chart-grid">${grid}</g>`:''}${clippedBars}${lines}${totalLine}${dataLabels}${labels}</svg></div></div><div class="channel-legend">${legend}</div></div>`;
+  }
+  function renderStackedTrendSection(item){
+    const data=item.data;
+    if(state.module!=='overview'||!item.title.endsWith('留存大定趋势')||!data?.periods?.length)return renderStackedTrend(data);
+    const first=(data.totals||[]).findIndex(value=>Number.isFinite(value)&&value!==0);
+    if(first<0)return '<div class="empty-image">暂无非零留存大定</div>';
+    if(first===0)return renderStackedTrend(data);
+    return renderStackedTrend({...data,image_key:null,periods:data.periods.slice(first),totals:data.totals.slice(first),
+      series:(data.series||[]).map(series=>({...series,values:series.values.slice(first)}))});
   }
   function renderStackedTrend(data){
     if(!data?.periods?.length)return '<div class="empty-image">图表Sheet暂无可绘制数据</div>';
