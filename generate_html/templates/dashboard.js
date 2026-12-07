@@ -858,7 +858,31 @@
     const movement=comparison.rate==null?`${fmt(Math.abs(comparison.delta))}${esc(item.unit)}`:`${Math.abs(comparison.rate*100).toFixed(1)}%`;
     return `<div class="kpi-compare ${direction}"><span>较上周期</span><b>${arrow} ${verb} ${movement}</b><em>上期 ${fmt(comparison.previous)}</em></div>`;
   }
+  function injectLaunchDateRows(items){
+    const sourceKey=source=>{
+      return source?.file&&source?.sheet?`${source.file}\u0000${source.sheet}`:"";
+    };
+    const samePeriods=(left,right)=>Array.isArray(left)&&Array.isArray(right)&&left.length===right.length&&left.every((value,index)=>String(value??"")===String(right[index]??""));
+    const launches=items.filter(item=>item?.kind==='launch_composite'&&Array.isArray(item.data?.periods)&&Array.isArray(item.data?.dates)&&item.data.periods.length===item.data.dates.length);
+    return items.map(item=>{
+      const title=String(item?.title||"");
+      if(item?.kind!=='matrix'||!(title==='首销期完整指标'||/(?:^|·)\s*完整指标$/.test(title))||!item.data||!Array.isArray(item.data.columns)||!Array.isArray(item.data.rows))return item;
+      const rows=item.data.rows,firstLabel=String(rows[0]?.[0]??"").trim();
+      if(firstLabel==='日期'||firstLabel==='周期')return item;
+      const periods=item.data.columns.slice(1);
+      if(!periods.length)return item;
+      const source=sourceKey(item.source),sourceMatches=source?launches.filter(candidate=>sourceKey(candidate.source)===source):[];
+      const alignedSourceMatches=sourceMatches.filter(candidate=>samePeriods(periods,candidate.data.periods));
+      const periodMatches=launches.filter(candidate=>samePeriods(periods,candidate.data.periods));
+      const sourceUnavailable=!source||launches.every(candidate=>!sourceKey(candidate.source));
+      const matches=alignedSourceMatches.length===1?alignedSourceMatches:(sourceUnavailable&&periodMatches.length===1?periodMatches:[]);
+      if(matches.length!==1)return item;
+      const launch=matches[0],weekly=launch.data.grain==='week'||launch.data.periods.every(period=>/^W\d+$/i.test(String(period||"")));
+      return {...item,data:{...item.data,rows:[[weekly?'周期':'日期',...launch.data.dates],...rows]}};
+    });
+  }
   function renderSections(items){
+    items=state.module==='launch_rhythm'?injectLaunchDateRows(items||[]):(items||[]);
     const rankingIndex=state.module==='cancellation'?items.findIndex(item=>item.kind==='bars'&&item.title==='选配退订率排行'):-1;
     const trendIndex=rankingIndex>=0?items.findIndex(item=>item.kind==='daily_cancel'):-1;
     return items.map((item,index)=>{

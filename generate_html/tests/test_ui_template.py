@@ -399,6 +399,43 @@ assert(rates.includes('D2 · 当日直接大定 20 · 当日小订转大 10 · �
 '''
         subprocess.run([node, '-'], input=(self.rhythm_runtime() + checks).encode('utf-8'), check=True, capture_output=True)
 
+    def test_legacy_launch_matrix_reuses_only_matching_date_rows(self):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('Node unavailable')
+        script = (ROOT / 'templates/dashboard.js').read_text(encoding='utf-8')
+        self.assertIn("state.module==='launch_rhythm'?injectLaunchDateRows", script)
+        helper = script[script.index('  function injectLaunchDateRows('):script.index('  function renderSections(')]
+        checks = r'''
+const assert=require('assert');
+const source={file:'首销期订单节奏.xlsx',sheet:'问界 M5 2026款by天'};
+const launch={kind:'launch_composite',source,data:{periods:['D1','D2','D3'],dates:['2026-08-01','',null],grain:'day'}};
+const legacy={kind:'matrix',title:'首销期完整指标',source,data:{columns:['首销指标','D1','D2','D3'],rows:[['当日大定数量',10,20,30]]}};
+const original=JSON.stringify(legacy);
+const dated=injectLaunchDateRows([launch,legacy])[1];
+assert.deepEqual(dated.data.rows,[['日期','2026-08-01','',null],['当日大定数量',10,20,30]]);
+assert.equal(JSON.stringify(legacy),original,'legacy payload must not be mutated');
+const current={...legacy,data:{...legacy.data,rows:[['日期','2026-08-01','',null],...legacy.data.rows]}};
+assert.equal(injectLaunchDateRows([launch,current])[1].data.rows.length,2,'existing date rows must not duplicate');
+const phase2Source={file:'首销期订单节奏.xlsx',sheet:'问界 M5 2026款by天第2期'};
+const phase2={...launch,source:phase2Source,data:{periods:['D1','D2','D3'],dates:['2026-09-01','',null],grain:'day'}};
+const phase2Matrix={...legacy,source:phase2Source};
+assert.deepEqual(injectLaunchDateRows([launch,phase2,phase2Matrix])[2].data.rows[0],['日期','2026-09-01','',null],'exact source match selects the right phase');
+const weekly={...legacy,title:'第1期 · 完整指标',source:undefined,data:{columns:['首销指标','W1','W2'],rows:[['当周大定数量',1,2]]}};
+const weeklyLaunch={kind:'launch_composite',source:{file:'首销期订单节奏.xlsx',sheet:'week'},data:{periods:['W1','W2'],dates:['26WK31',''],grain:'week'}};
+assert.deepEqual(injectLaunchDateRows([weeklyLaunch,weekly])[1].data.rows[0],['周期','26WK31','']);
+const differentSource={...legacy,source:{file:'other.xlsx',sheet:'other'}};
+assert.equal(injectLaunchDateRows([launch,differentSource])[1].data.rows.length,1,'known source differences must not fall back to period order');
+const ambiguous={...legacy,source:{file:'other.xlsx',sheet:'other'}};
+const second={...launch,source:{file:'another.xlsx',sheet:'another'}};
+assert.equal(injectLaunchDateRows([launch,second,ambiguous])[2].data.rows.length,1,'ambiguous period matches must stay unchanged');
+const wrong={...legacy,data:{...legacy.data,columns:['首销指标','D1','D4']}};
+assert.equal(injectLaunchDateRows([launch,wrong])[1].data.rows.length,1,'misaligned periods must stay unchanged');
+const unrelated={...legacy,title:'其他完整指标'};
+assert.equal(injectLaunchDateRows([launch,unrelated])[1].data.rows.length,1,'unrelated matrices must stay unchanged');
+'''
+        subprocess.run([node, '-e', helper + checks], check=True, capture_output=True)
+
     def test_rhythm_charts_use_shared_compact_presentation(self):
         script = (ROOT / "templates/dashboard.js").read_text(encoding="utf-8")
         css = (ROOT / "templates/dashboard.css").read_text(encoding="utf-8")
