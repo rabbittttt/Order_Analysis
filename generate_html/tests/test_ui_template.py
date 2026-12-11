@@ -668,15 +668,13 @@ assert.equal(JSON.stringify(rows),before,'freezing does not modify cell values')
         self.assertEqual(css.count(".topbar .top-actions #syncStatus {"), 1)
         self.assertEqual(len(re.findall(r"(?m)^\.panel-source \{", css)), 1)
         self.assertEqual(len(re.findall(r"(?m)^\.panel-source:hover \{", css)), 1)
-        self.assertIn(".topbar-end {\n    display:grid;\n    grid-template-columns:auto minmax(0,1fr);", css)
-        self.assertIn(".topbar .filters {\n    width:auto;\n    flex:none;\n    min-width:0;\n    grid-template-columns:minmax(0,1.2fr) 140px minmax(100px,1fr);", css)
-        self.assertIn(".topbar .filters {\n    width:100%;\n    grid-template-columns:140px minmax(0,1fr);", css)
-        self.assertIn(".topbar .filters select { height:32px; padding:0 7px; font-size:var(--font-body); }", css)
-        self.assertIn(".topbar .top-actions { display:flex; min-width:0; max-width:100%; }", css)
-        self.assertIn(".topbar .filters label,.topbar .filters .filter-group { min-width:0; }", css)
-        self.assertIn(".topbar .filters select { width:100%; min-width:0; max-width:100%; }", css)
         self.assertIn("grid-template-columns:minmax(0,1.2fr) 140px minmax(100px,1fr);", css)
-        self.assertIn("grid-template-columns:140px minmax(0,1fr);", css)
+        self.assertIn("grid-template-columns:116px minmax(0,1fr);", css)
+        self.assertIn(".topbar .filters label:first-child {grid-column:1/-1}", css)
+        self.assertIn(".topbar .filters select {height:32px;padding:0 7px;font-size:var(--font-body)}", css)
+        self.assertIn(".topbar .top-actions {", css)
+        self.assertIn(".topbar .filters label,\n.topbar .filters .filter-group {", css)
+        self.assertIn(".topbar .filters select {\n  width:100%;\n  min-width:0;\n  max-width:100%;", css)
         self.assertNotIn(".topbar .top-actions #syncStatus {\n    display:none;", css)
         self.assertNotIn(".topbar .top-actions {\n    display:none;", css)
 
@@ -704,12 +702,14 @@ assert.equal(JSON.stringify(rows),before,'freezing does not modify cell values')
     def test_navigation_is_a_single_left_sidebar(self):
         template = (ROOT / "templates" / "dashboard.html").read_text(encoding="utf-8")
         css = (ROOT / "templates" / "dashboard.css").read_text(encoding="utf-8")
+        script = (ROOT / "templates" / "dashboard.js").read_text(encoding="utf-8")
         self.assertIn('<div class="app-shell">', template)
         self.assertIn('<aside class="module-bar">', template)
-        self.assertIn("grid-template-columns:120px minmax(0,1fr)", css)
         self.assertIn("grid-template-columns:minmax(0,1fr)", css)
-        self.assertIn("flex-direction:column", css)
-        self.assertIn("flex:1 1 0", css)
+        self.assertIn("flex-flow:row nowrap", css)
+        self.assertIn('.module-bar[data-scroll-left="true"]::before', css)
+        self.assertIn('.module-bar[data-scroll-right="true"]::after', css)
+        self.assertIn("function syncModuleNavOverflow()", script)
 
     def test_brand_logo_is_embedded_as_an_accessible_decorative_image(self):
         template = (ROOT / "templates" / "dashboard.html").read_text(encoding="utf-8")
@@ -885,6 +885,53 @@ assert.equal(JSON.stringify(rows),before,'freezing does not modify cell values')
         self.assertIn('revision!==rawRenderRevision||state.module!=="raw"', script)
         source_jump = script.split('async function jumpToSource(source)', 1)[1].split('function showToast', 1)[0]
         self.assertIn('await renderAll();syncUrl("push")', source_jump)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required")
+    def test_ui_optimizations_for_trends_kpis_raw_and_heatmaps(self):
+        script = (ROOT / "templates" / "dashboard.js").read_text(encoding="utf-8")
+        css = (ROOT / "templates" / "dashboard.css").read_text(encoding="utf-8")
+        self.assertIn("height:auto;\n  min-height:290px;", css)
+        self.assertIn("--channel-name-width:148px;", css)
+        self.assertIn(".fee-heat-row>.heat-head:first-child,\n.fee-heat-row>.heat-label {\n  position:sticky;\n  left:0;", css)
+        self.assertIn(".export-button.secondary {", css)
+        self.assertIn(".raw-table .data-table tbody tr:nth-child(even) td", css)
+        self.assertNotIn('"Microsoft YaHei"', css)
+
+        checks = r'''
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const source = fs.readFileSync('templates/dashboard.js', 'utf8');
+const helpers = source.slice(source.indexOf('  const displayText ='), source.indexOf('  const colors ='));
+const kpiCode = source.slice(source.indexOf('  function kpiIconPath('), source.indexOf('  function injectLaunchDateRows('));
+const rawCode = source.slice(source.indexOf('  function rawCellIsData('), source.indexOf('  async function exportRaw('));
+const api = new Function('outlineIcon',
+  helpers + kpiCode + rawCode + ';return {renderKpis, renderRawTable};'
+)((path, cls) => `<svg class="${cls}" data-path="${path}"></svg>`);
+
+const noCompareHtml = api.renderKpis([{ label: '平均选配金额', value: 30000, unit: '元', note: '26-08' }]);
+assert(noCompareHtml.includes('compact-kpi'));
+assert(!noCompareHtml.includes('暂无可比数据'));
+assert(noCompareHtml.includes('M4 7h16v10H4z'));
+
+const withCompareHtml = api.renderKpis([
+  { label: '大定', value: 428, unit: '单', note: '26WK34', comparison: { status: 'available', direction: 'up', rate: 0.05, previous: 400 } },
+  { label: '已交付', value: 400, unit: '单', note: '26WK34' }
+]);
+assert(!withCompareHtml.includes('compact-kpi'));
+assert(withCompareHtml.includes('暂无可比数据'));
+
+const rawHtml = api.renderRawTable([['车型', '数量', '占比'], ['问界 M9', 120, '50.0%']]);
+assert(rawHtml.includes('<td data-raw-col="0" title="问界 M9">问界 M9</td>'));
+assert(rawHtml.includes('<td data-raw-col="1" class="num" title="120">120</td>'));
+assert(rawHtml.includes('<td data-raw-col="2" class="num" title="50.0%">50.0%</td>'));
+'''
+        result = subprocess.run([shutil.which("node"), "-e", checks], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        self.assertIn('class="raw-search-group"', script)
+        self.assertIn('class="export-button secondary" id="exportRawWorkbook"', script)
+        self.assertIn('class="rhythm-day-hit trend-period-hit"', script)
+        self.assertIn('${values}${hits}</g>${annotations.markup}', script)
 
 
 

@@ -696,8 +696,9 @@
     $("#quickGenerationList").onclick=async event=>{const button=event.target.closest('[data-quick-generation]');if(!button)return;state.subject=button.dataset.quickGeneration;if(await ensureState()===false)return;await renderAll();syncUrl("push")};
     $("#grainSelect").onclick=async event=>{const button=event.target.closest("button");if(!button||button.disabled)return;state.grain=button.dataset.grain;const board=await getDashboard();const view=board?.views?.[state.grain];state.period=view?.default_period||null;await renderAll();syncUrl("push")};
     $("#periodSelect").onchange=async event=>{state.period=event.target.value;await renderPage();syncUrl("push")};
+    $("#moduleNav")?.addEventListener('scroll',syncModuleNavOverflow,{passive:true});
     window.addEventListener("popstate",()=>restoreLocationState());
-    window.addEventListener("resize",syncTopbarQuickLayout,{passive:true});
+    window.addEventListener("resize",()=>{syncTopbarQuickLayout();syncModuleNavOverflow()},{passive:true});
   }
   async function ensureState(){
     const revision=ensureState.revision=(ensureState.revision||0)+1;
@@ -742,6 +743,13 @@
     $('#page').innerHTML=`<div class="empty-page" role="alert"><p>${esc(error.message)}</p><button type="button" data-page-retry>重新加载</button></div>`;
     $('[data-page-retry]').onclick=async()=>{if(await ensureState()!==false)await renderAll()};
   }
+  function syncModuleNavOverflow(){
+    const bar=document.querySelector('.module-bar'),nav=$('#moduleNav');
+    if(!bar||!nav)return;
+    const max=Math.max(0,nav.scrollWidth-nav.clientWidth);
+    bar.dataset.scrollLeft=nav.scrollLeft>2?'true':'false';
+    bar.dataset.scrollRight=max-nav.scrollLeft>2?'true':'false';
+  }
   function renderNav(){
     const item=subject();
     const navigationModules=DATA.config.module_order;
@@ -753,6 +761,8 @@
       const labelHtml=/[A-Za-z0-9]/.test(moduleLabels[id]) ? `<span data-tab-label="${label}">${label}</span>` : label;
       return '<button data-module="'+id+'" class="'+(active?'active':'')+'" '+(active?'aria-current="page" ':'')+(available?'':'disabled ')+'title="'+(available?label:hint)+'">'+icon+labelHtml+'</button>';
     }).join("");
+    syncModuleNavOverflow();
+    requestAnimationFrame(syncModuleNavOverflow);
     $("#moduleNav").onclick=async event=>{
       const button=event.target.closest("[data-module]");
       if(!button||button.disabled||button.dataset.module===state.module)return;
@@ -850,7 +860,19 @@
       bindRhythmCharts();
     });
   }
-  function renderKpis(items){return `<div class="kpis ${items.length===5?"five":""}">${items.map(item=>`<article class="kpi"><span>${esc(item.label)}</span>${outlineIcon("M4 20h16M7 16v-4m5 4V8m5 8V4","kpi-icon")}<strong>${item.value==null?"—":fmt(item.value)}</strong><em>${esc(item.unit)}</em><small class="kpi-note">${esc(item.note)}</small>${renderKpiComparison(item)}</article>`).join("")}</div>`}
+  function kpiIconPath(label){
+    const text=String(label||"");
+    if(/金额|选配金|权益/.test(text))return "M4 7h16v10H4zM8 12h1m6 0h1M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5";
+    if(/率|占比|集中/.test(text))return "M4 17l5-5 4 3 7-8M15 7h5v5";
+    if(/交付|门店/.test(text))return "M9 12l2 2 4-4M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18";
+    if(/SKU|维度|项/.test(text))return "M12 3l8 4.5-8 4.5-8-4.5zM4 12l8 4.5 8-4.5M4 16.5L12 21l8-4.5";
+    if(/流失|退订/.test(text))return "M4 7l6 6 4-4 6 6M15 15h5v-5";
+    return "M4 20h16M7 16v-4m5 4V8m5 8V4";
+  }
+  function renderKpis(items){
+    const list=items||[],hasCompare=list.some(item=>item?.comparison?.status==="available");
+    return `<div class="kpis ${list.length===5?"five":""}${hasCompare?"":" compact-kpi"}">${list.map(item=>`<article class="kpi"><span>${esc(item.label)}</span>${outlineIcon(kpiIconPath(item.label),"kpi-icon")}<strong>${item.value==null?"—":fmt(item.value)}</strong><em>${esc(item.unit)}</em><small class="kpi-note">${esc(item.note)}</small>${hasCompare?renderKpiComparison(item):""}</article>`).join("")}</div>`;
+  }
   function renderKpiComparison(item){
     const comparison=item.comparison;
     if(!comparison||comparison.status!=="available")return '<div class="kpi-compare neutral"><span>较上周期</span><b>暂无可比数据</b></div>';
@@ -1102,6 +1124,7 @@
   function renderMixLabels(labels,total,x,top,bottom,gap){
     labels.sort((a,b)=>a.y-b.y);
     let totalSlot=-1;
+    const lineFloor=total&&total.lineY!=null?total.lineY+13:null;
     if(total){
       // Reserve the slot above the line before fitting the percentages around it.
       const anchor=Math.max(top,Math.min(bottom,total.y));
@@ -1113,7 +1136,11 @@
     let limit=bottom;
     for(let i=labels.length-1;i>=0;i--){
       const label=labels[i];
-      const floor=total&&i>=totalSlot?total.y+(i-totalSlot)*gap:top+i*gap;
+      let floor=total&&i>=totalSlot?total.y+(i-totalSlot)*gap:top+i*gap;
+      if(lineFloor!=null&&i>totalSlot){
+        const maxAllowed=bottom-(labels.length-1-i)*gap;
+        floor=Math.max(floor,Math.min(lineFloor+(i-totalSlot-1)*gap,maxAllowed));
+      }
       label.y=Math.max(floor,Math.min(label.y,limit));
       limit=label.y-gap;
     }
@@ -1175,8 +1202,8 @@
     }).join('');
     const totalLine=showTotals?`<path class="channel-total-line" d="${channelLinePath(totals,g,totalMax)}"><title>电池包总量</title></path>`:'';
     const dataLabels=labelsByPeriod.map((shares,i)=>{
-      const value=totals[i],total=channelKnown(value)?{
-        css:'total-label',y:g.bottom-value/totalMax*plotHeight-18,text:fmt(value),tip:totalDescription(i)
+      const value=totals[i],lineY=channelKnown(value)?g.bottom-value/totalMax*plotHeight:null,total=lineY!=null?{
+        css:'total-label',y:lineY-16,lineY,text:fmt(value),tip:totalDescription(i)
       }:null;
       return renderMixLabels(shares,total,(i+.5)*g.step,labelTop,g.bottom-8,labelGap);
     }).join('');
@@ -1205,16 +1232,17 @@
 
     const trendLine=stackedTrendPalette[4],seriesFill=index=>stackedTrendPalette[index%stackedTrendPalette.length],periods=data.periods,series=data.series||[],totals=data.totals||[],maxTotal=chartMax(totals),labelMax=Math.max(...periods.map(period=>String(period||"").length),1),left=52,bottom=307,plotH=273,step=Math.max(42,Math.min(labelMax*4.8,90)),W=Math.max(380,periods.length*step+50),H=Math.max(360,bottom+Math.min(labelMax*4.2,80)+14),barW=stackedBarWidth(step);
     const barTops=[];
-    const segmentLabelYs=periods.map(()=>[]);
-    const bars=periods.map((period,index)=>{const rates=series.map(item=>Math.max(0,Number(item.values[index]||0))),stackHeight=rates.reduce((sum,rate)=>sum+rate,0)*plotH;let y=bottom-stackHeight;barTops.push(y);const stacks=series.map((item,sIndex)=>{const rate=rates[sIndex],height=rate*plotH,segmentY=y;y+=height;if(!rate)return "";const labelY=avoidLabelY(segmentY+height/2,segmentLabelYs[index],12,bottom-4,12);segmentLabelYs[index].push(labelY);return `<rect x="${left+index*step+(step-barW)/2}" y="${segmentY}" width="${barW}" height="${height}" fill="${seriesFill(sIndex)}"/><text class="chart-data-label stack-segment-label" x="${left+index*step+step/2}" y="${labelY}" text-anchor="middle">${(rate*100).toFixed(0)}%</text>`}).join("");const lx=left+index*step+step-2,ly=bottom+13;return `${stacks}<text x="${lx}" y="${ly}" text-anchor="end" transform="rotate(-40 ${lx} ${ly})" font-size="12" fill="#718396">${esc(period)}</text>`}).join("");
+    const occupiedYs=periods.map((_,index)=>[bottom-Number(totals[index]||0)/maxTotal*plotH]);
+    const values=totals.map((value,index)=>{const baseY=bottom-Number(value)/maxTotal*plotH-10,labelY=avoidLabelY(baseY,occupiedYs[index],12,bottom-8,15);occupiedYs[index].push(labelY);return `<text class="chart-data-label total-label" x="${left+index*step+step/2}" y="${labelY}" text-anchor="middle">${fmt(value)}</text>`}).join("");
+    const bars=periods.map((period,index)=>{const rates=series.map(item=>Math.max(0,Number(item.values[index]||0))),stackHeight=rates.reduce((sum,rate)=>sum+rate,0)*plotH;let y=bottom-stackHeight;barTops.push(y);const stacks=series.map((item,sIndex)=>{const rate=rates[sIndex],height=rate*plotH,segmentY=y;y+=height;if(!rate)return "";const labelY=avoidLabelY(segmentY+height/2,occupiedYs[index],12,bottom-4,15);occupiedYs[index].push(labelY);return `<rect x="${left+index*step+(step-barW)/2}" y="${segmentY}" width="${barW}" height="${height}" fill="${seriesFill(sIndex)}"/><text class="chart-data-label stack-segment-label" x="${left+index*step+step/2}" y="${labelY}" text-anchor="middle">${(rate*100).toFixed(0)}%</text>`}).join("");const lx=left+index*step+step-2,ly=bottom+13;return `${stacks}<text x="${lx}" y="${ly}" text-anchor="end" transform="rotate(-40 ${lx} ${ly})" font-size="12" fill="#718396">${esc(period)}</text>`}).join("");
     const annotations=trendAnnotationState.visible
       ? window.TrendAnnotations.render([...trendAnnotationsFor(state.subject),...(subject()?.stage_annotations||[]).map(note=>({...note,source:'stage'}))],periods,state.grain,{left,step,width:W,anchorYs:barTops})
       : {height:0,markup:""};
     if(!annotations.markup&&window.CHART_RENDER_MODE==="original"&&originalImage)return `<div class="original-chart"><img src="${originalImage}" alt="${esc(data.headline||"Excel原始图表")}"/></div>`;
     const points=totals.map((value,index)=>`${left+index*step+step/2},${bottom-Number(value)/maxTotal*plotH}`).join(" ");
-    const values=totals.map((value,index)=>{const baseY=bottom-Number(value)/maxTotal*plotH-8,labelY=avoidLabelY(baseY,segmentLabelYs[index],12,bottom-8);return `<text class="chart-data-label total-label" x="${left+index*step+step/2}" y="${labelY}" text-anchor="middle">${fmt(value)}</text>`}).join("");
+    const hits=periods.map((period,index)=>{const details=[String(period),'总计\t'+fmt(totals[index]),...series.map(item=>`${item.name}\t${(Math.max(0,Number(item.values[index]||0))*100).toFixed(1)}%`)];return `<rect class="rhythm-day-hit trend-period-hit" x="${left+index*step}" y="0" width="${step}" height="${bottom}" fill="transparent" tabindex="0" role="img" aria-label="${esc(details.join('\n'))}"/>`}).join("");
     const legend=series.map((item,index)=>`<span><i style="background:${seriesFill(index)}"></i>${esc(item.name)}</span>`).join("")+`<span><i class="line-key"></i>总计</span>`;
-    return `<div class="stacked-chart" style="--trend-plot-height:${H}px"><svg viewBox="0 0 ${W} ${H}" style="width:${W}px;height:${H}px">${annotations.markup}<g><line x1="${left}" y1="${bottom}" x2="${W-20}" y2="${bottom}" stroke="#e6ebf1"/>${bars}<polyline points="${points}" fill="none" stroke="${trendLine}" stroke-width="2.5"/>${values}</g></svg></div><div class="legend trend-legend">${legend}</div>`;
+    return `<div class="stacked-chart" style="--trend-plot-height:${H}px"><svg viewBox="0 0 ${W} ${H}" style="width:${W}px;height:${H}px"><g><line x1="${left}" y1="${bottom}" x2="${W-20}" y2="${bottom}" stroke="#e6ebf1"/>${bars}<polyline points="${points}" fill="none" stroke="${trendLine}" stroke-width="2.5"/>${values}${hits}</g>${annotations.markup}</svg></div><div class="legend trend-legend">${legend}</div>`;
   }
   function renderTable(data){
     if(!data?.columns)return '<div class="empty-image">暂无表格数据</div>';
@@ -1427,7 +1455,7 @@
     // read must not replace the current page's cache after its revision check.
     rawRowsCache=rows;rawRowsKey=`${fileIndex}|${sheetIndex}`;
     let visibleRows=DYNAMIC?rows:visibleRawRows(rows,state.rawQuery);
-    $("#page").innerHTML=`<div class="raw-layout"><label class="raw-file-picker"><span>选择底表文件</span><select id="rawFile" aria-label="选择底表文件">${DATA.raw_files.map((item,index)=>`<option value="${index}"${index===state.rawFile?" selected":""}>${esc(item.name)}</option>`).join("")}</select></label><aside class="file-list">${DATA.raw_files.map((item,index)=>`<button data-file="${index}" class="${index===state.rawFile?"active":""}" title="${esc(item.name)}">${esc(item.name)}</button>`).join("")}</aside><section class="raw-main"><div class="raw-toolbar"><div class="raw-title"><strong>${esc(file?.name||"")}</strong><small>${sheet?.total_rows||0} 行 × ${sheet?.total_cols||0} 列 · <span id="rawMatchCount" role="status" aria-live="polite">${DYNAMIC?result.total:Math.max(visibleRows.length-1,0)} 条数据（不含表头）</span> · 横向滚动查看其余列</small></div><label><span>Sheet</span><select id="rawSheet">${(file?.sheets||[]).map((item,index)=>`<option value="${index}">${esc(item.name)}</option>`).join("")}</select></label><label><span>表内搜索</span><input id="rawSearch" type="search" value="${esc(state.rawQuery)}" placeholder="在当前 Sheet 中搜索" aria-controls="rawTable" aria-describedby="rawMatchCount"></label><button type="button" id="clearRawSearch" ${state.rawQuery?"":"disabled"}>清空搜索</button><div class="raw-freeze-controls" role="group" aria-label="锁窗格"><label class="raw-freeze-toggle"><input id="rawFreezeRow" type="checkbox" ${state.rawFreezeRow?"checked":""}><span>锁定首行</span></label><label class="raw-freeze-toggle" title="只锁定第一列；与锁定标题列互斥"><input id="rawFreezeFirstColumn" type="checkbox" ${state.rawFreezeFirstColumn?"checked":""}><span>锁定首列</span></label><label class="raw-freeze-toggle" title="自动锁定左侧连续的文字标题列；与锁定首列互斥"><input id="rawFreezeColumn" type="checkbox" ${state.rawFreezeColumn?"checked":""}><span>锁定标题列</span></label></div><button class="export-button" id="exportRaw">导出当前数据</button><button type="button" class="export-button" id="exportRawWorkbook" ${file?.workbook_key?'':'disabled'} title="${file?.workbook_key?'导出该文件的全部 Sheet，保留原文件格式，不受搜索影响':'原始 Excel 文件不可用，请重新生成看板'}">导出整个 Excel</button></div><div class="raw-table ${state.rawFreezeRow?"freeze-row":""} ${state.rawFreezeColumn||state.rawFreezeFirstColumn?"freeze-column":""}" id="rawTable">${renderRawTable(visibleRows)}</div>${DYNAMIC?`<nav class="raw-pagination" aria-label="底表分页"><button type="button" id="rawPrevious">上一页</button><span id="rawPageInfo" role="status"></span><button type="button" id="rawNext">下一页</button></nav>`:""}<div class="raw-empty" id="rawEmpty" ${visibleRows.length>1?"hidden":""}><strong>没有匹配的数据</strong><p>请尝试其他关键词，或清空搜索查看当前 Sheet。</p></div></section></div>`;
+    $("#page").innerHTML=`<div class="raw-layout"><label class="raw-file-picker"><span>选择底表文件</span><select id="rawFile" aria-label="选择底表文件">${DATA.raw_files.map((item,index)=>`<option value="${index}"${index===state.rawFile?" selected":""}>${esc(item.name)}</option>`).join("")}</select></label><aside class="file-list">${DATA.raw_files.map((item,index)=>`<button data-file="${index}" class="${index===state.rawFile?"active":""}" title="${esc(item.name)}">${esc(item.name)}</button>`).join("")}</aside><section class="raw-main"><div class="raw-toolbar"><div class="raw-title"><strong>${esc(file?.name||"")}</strong><small>${sheet?.total_rows||0} 行 × ${sheet?.total_cols||0} 列 · <span id="rawMatchCount" role="status" aria-live="polite">${DYNAMIC?result.total:Math.max(visibleRows.length-1,0)} 条数据（不含表头）</span> · 横向滚动查看其余列</small></div><label><span>Sheet</span><select id="rawSheet">${(file?.sheets||[]).map((item,index)=>`<option value="${index}">${esc(item.name)}</option>`).join("")}</select></label><div class="raw-search-group"><label><span>表内搜索</span><input id="rawSearch" type="search" value="${esc(state.rawQuery)}" placeholder="在当前 Sheet 中搜索" aria-controls="rawTable" aria-describedby="rawMatchCount"></label><button type="button" id="clearRawSearch" ${state.rawQuery?"":"disabled"}>清空搜索</button></div><div class="raw-freeze-controls" role="group" aria-label="锁窗格"><label class="raw-freeze-toggle"><input id="rawFreezeRow" type="checkbox" ${state.rawFreezeRow?"checked":""}><span>锁定首行</span></label><label class="raw-freeze-toggle" title="只锁定第一列；与锁定标题列互斥"><input id="rawFreezeFirstColumn" type="checkbox" ${state.rawFreezeFirstColumn?"checked":""}><span>锁定首列</span></label><label class="raw-freeze-toggle" title="自动锁定左侧连续的文字标题列；与锁定首列互斥"><input id="rawFreezeColumn" type="checkbox" ${state.rawFreezeColumn?"checked":""}><span>锁定标题列</span></label></div><button class="export-button" id="exportRaw">导出当前数据</button><button type="button" class="export-button secondary" id="exportRawWorkbook" ${file?.workbook_key?'':'disabled'} title="${file?.workbook_key?'导出该文件的全部 Sheet，保留原文件格式，不受搜索影响':'原始 Excel 文件不可用，请重新生成看板'}">导出整个 Excel</button></div><div class="raw-table ${state.rawFreezeRow?"freeze-row":""} ${state.rawFreezeColumn||state.rawFreezeFirstColumn?"freeze-column":""}" id="rawTable">${renderRawTable(visibleRows)}</div>${DYNAMIC?`<nav class="raw-pagination" aria-label="底表分页"><button type="button" id="rawPrevious">上一页</button><span id="rawPageInfo" role="status"></span><button type="button" id="rawNext">下一页</button></nav>`:""}<div class="raw-empty" id="rawEmpty" ${visibleRows.length>1?"hidden":""}><strong>没有匹配的数据</strong><p>请尝试其他关键词，或清空搜索查看当前 Sheet。</p></div></section></div>`;
     document.querySelectorAll("[data-file]").forEach(button=>button.onclick=async()=>{state.rawFile=Number(button.dataset.file);state.rawSheet=0;state.rawQuery="";state.rawOffset=0;await renderRaw();syncUrl('push')});
     $("#rawFile").onchange=async event=>{state.rawFile=Number(event.target.value);state.rawSheet=0;state.rawQuery="";state.rawOffset=0;await renderRaw();syncUrl('push')};
     $("#rawSheet").value=state.rawSheet;$("#rawSheet").onchange=async event=>{state.rawSheet=Number(event.target.value);state.rawQuery="";state.rawOffset=0;await renderRaw();syncUrl('push')};
@@ -1519,7 +1547,7 @@
       }
     });
   }
-  function renderRawTable(rows){const width=rawTableWidth(rows);return `<table class="data-table"><tbody>${rows.map((row,index)=>`<tr>${Array.from({length:width},(_,col)=>{const cell=row[col]??"";const title=String(cell)!==""?` title="${esc(cell)}"`:"";return `<${index===0?"th":"td"} data-raw-col="${col}"${title}>${fmt(cell)}</${index===0?"th":"td"}>`}).join("")}</tr>`).join("")}</tbody></table>`}
+  function renderRawTable(rows){const width=rawTableWidth(rows);return `<table class="data-table"><tbody>${rows.map((row,index)=>`<tr>${Array.from({length:width},(_,col)=>{const cell=row[col]??"";const title=String(cell)!==""?` title="${esc(cell)}"`:"";const cls=index>0&&rawCellIsData(cell)?' class="num"':"";return `<${index===0?"th":"td"} data-raw-col="${col}"${cls}${title}>${fmt(cell)}</${index===0?"th":"td"}>`}).join("")}</tr>`).join("")}</tbody></table>`}
   async function exportRaw(file,sheet,button){
     if(DYNAMIC){
       button.disabled=true;
