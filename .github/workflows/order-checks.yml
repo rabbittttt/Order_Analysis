@@ -39,7 +39,7 @@ jobs:
         shell: pwsh
         env:
           # Update together with an intentional, locally reviewed visual change.
-          VISUAL_BASELINE: 73ceb08a6d18c193e4bee37081047b7d245ddcef
+          VISUAL_BASELINE: e912e7193a6cf511f537ba9ff49be2fda4f4c3aa
         run: |
           $env:PLAYWRIGHT_MODULE = "$env:RUNNER_TEMP/tools/node_modules/playwright"
           node generate_html/tests/ui_visual_regression.cjs --baseline-ref $env:VISUAL_BASELINE --output-dir "$env:RUNNER_TEMP/order-visual"
