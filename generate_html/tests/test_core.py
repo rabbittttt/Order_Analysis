@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -563,6 +563,38 @@ class SubjectParsingTests(unittest.TestCase):
         self.assertEqual(section["data"]["totals"], [9, 0, 17])
         self.assertEqual(section["data"]["series"], [])
 
+    def test_overview_rolling_comparisons_use_daily_totals_at_selected_period_end(self):
+        name = "问界"
+        start = date(2025, 11, 1)
+        dates = [start + timedelta(days=i) for i in range(73)]
+        store = WorkbookStore(Path("."))
+        self.addCleanup(store.close)
+        for report, metrics in [("大定", ["大定", "净大定"]), ("锁单", ["交车锁单", "已交付"])]:
+            book = Workbook()
+            for suffix, labels in [("天", dates), ("周", ["26WK01", "26WK03"]), ("月", ["25-12", "26-01"])]:
+                sheet = book.active if suffix == "天" else book.create_sheet()
+                sheet.title = name + "by" + suffix
+                sheet.append(["指标", "统计类型", "分类", *labels])
+                for metric in metrics:
+                    counts = list(range(1, len(dates) + 1)) if suffix == "天" else [999, 999]
+                    sheet.append([metric, "数量", "数量", *counts])
+            store.items.append(WorkbookItem(Path(report + "选配比例.xlsx"), book))
+        dashboard = OverviewModule().build(store, Subject("w", name, "brand"))
+        for grain, period, end, length in [("week", "26WK01", date(2026, 1, 4), 7),
+                                           ("week", "26WK03", dates[-1], 7),
+                                           ("month", "25-12", date(2025, 12, 31), 30),
+                                           ("month", "26-01", dates[-1], 30)]:
+            page = dashboard.views[grain]["pages"][period]
+            last = dates.index(end) + 1
+            current = sum(range(last - length + 1, last + 1))
+            previous = current - length ** 2
+            card = page["kpis"][0]
+            self.assertEqual(card["value"], 999)
+            self.assertEqual((card["comparison"]["current"], card["comparison"]["previous"]), (current, previous))
+            history = next(s for s in page["sections"] if s["kind"] == "history_table")
+            row = next(r for r in history["data"]["granularities"][grain]["rows"] if r[0] == period)
+            self.assertAlmostEqual(row[2], (current - previous) / previous)
+
     def test_overview_history_includes_day_week_month_and_matches_kpis(self):
         for name, kind in (("鸿蒙智行", "group"), ("问界", "brand"), ("问界 M9 2026款", "generation")):
             with self.subTest(subject=name):
@@ -595,7 +627,7 @@ class SubjectParsingTests(unittest.TestCase):
                     rows = history["granularities"][grain]["rows"]
                     self.assertEqual([row[0] for row in rows], list(periods_by_grain[grain]))
                     self.assertEqual(rows[0][2::2], ["—"] * 4)
-                    self.assertEqual(rows[1][2::2], [1.0] * 4)
+                    self.assertEqual(rows[1][2::2], ([1.0] if grain == "day" else ["—"]) * 4)
                     self.assertEqual(rows[-1][1::2], [item["value"] for item in page["kpis"]])
                 self.assertEqual(history["granularities"]["day"]["rows"][0][1::2], [110, 120, 110, 120])
 

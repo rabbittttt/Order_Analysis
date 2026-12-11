@@ -870,15 +870,16 @@
     return "M4 20h16M7 16v-4m5 4V8m5 8V4";
   }
   function renderKpis(items){
-    const list=items||[],hasCompare=list.some(item=>item?.comparison?.status==="available");
+    const list=items||[],hasCompare=list.some(item=>item?.comparison?.days||item?.comparison?.status==="available");
     return `<div class="kpis ${list.length===5?"five":""}${hasCompare?"":" compact-kpi"}">${list.map(item=>`<article class="kpi"><span>${esc(item.label)}</span>${outlineIcon(kpiIconPath(item.label),"kpi-icon")}<strong>${item.value==null?"—":fmt(item.value)}</strong><em>${esc(item.unit)}</em><small class="kpi-note">${esc(item.note)}</small>${hasCompare?renderKpiComparison(item):""}</article>`).join("")}</div>`;
   }
   function renderKpiComparison(item){
     const comparison=item.comparison;
-    if(!comparison||comparison.status!=="available")return '<div class="kpi-compare neutral"><span>较上周期</span><b>暂无可比数据</b></div>';
+    const label=comparison?.days ? `近${comparison.days}天环比` : '较上周期';
+    if(!comparison||comparison.status!=="available")return `<div class="kpi-compare neutral"><span>${label}</span><b>暂无可比数据</b></div>`;
     const direction=comparison.direction||"flat",verb=direction==="up"?"上涨":direction==="down"?"下降":"持平",arrow=direction==="up"?"↑":direction==="down"?"↓":"—";
     const movement=comparison.rate==null?`${fmt(Math.abs(comparison.delta))}${esc(item.unit)}`:`${Math.abs(comparison.rate*100).toFixed(1)}%`;
-    return `<div class="kpi-compare ${direction}"><span>较上周期</span><b>${arrow} ${verb} ${movement}</b><em>上期 ${fmt(comparison.previous)}</em></div>`;
+    return `<div class="kpi-compare ${direction}"><span>${label}</span><b>${arrow} ${verb} ${movement}</b><em>${comparison.days?`近${comparison.days}天 ${fmt(comparison.current)} · 前${comparison.days}天`:"上期"} ${fmt(comparison.previous)}</em></div>`;
   }
   function injectLaunchDateRows(items){
     const sourceKey=source=>{

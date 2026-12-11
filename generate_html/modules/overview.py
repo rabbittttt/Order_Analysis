@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from calendar import monthrange
 import logging
 import math
 import re
@@ -30,7 +31,10 @@ def _comparable_ranking_counts(current, previous):
 
 
 def _ranking_value(series, metric, period):
-    values = series[metric]
+    if isinstance(period, tuple):
+        values = [_ranking_value(series, metric, day) for day in period]
+        return sum(values) if values and all(v is not None for v in values) else None
+    values = series.get(metric, {})
     aliases = ("留存大定", "净大定") if metric == "留存大定" else (metric,)
     if period in values:
         return _metric_value(values[period].get("metrics", {}), *aliases, default=None)
@@ -43,7 +47,49 @@ def _ranking_value(series, metric, period):
     return 0 if any(start <= day <= end for start, end in series.get("_daily_coverage", {}).get(metric, [])) else None
 
 
-def _group_model_series(store: WorkbookStore, grain: str) -> dict[str, dict[str, dict]]:
+def _daily_comparison_source(found, metrics, series):
+    if not found:
+        return None
+    _, sheet = found
+    rows = parse_metric_sheet(sheet, numeric_metrics_only=True)
+    ends = []
+    for source, original in getattr(sheet, "_source_matches", [found]):
+        span = _source_date_range(source)
+        if not span:
+            continue
+        ends.append(span[1])
+        labels = {original.cell(r, 1).value for r in range(2, original.max_row + 1)
+                  if original.cell(r, 2).value == original.cell(r, 3).value == "数量"}
+        for metric in metrics:
+            if metric in labels or (metric == "留存大定" and "净大定" in labels):
+                series.setdefault("_daily_coverage", {}).setdefault(metric, []).append(span)
+    series.update(dict.fromkeys(metrics, rows))
+    return max(ends, default=None)
+
+
+def _rolling_days(period, grain, cutoff):
+    start = _calendar_start(period, grain)
+    if not cutoff or not start or cutoff < start:
+        return (), ()
+    length = 7 if grain == "week" else 30
+    period_days = 7 if grain == "week" else monthrange(start.year, start.month)[1]
+    end = min(cutoff, start + timedelta(days=period_days - 1))
+    days = tuple((end - timedelta(days=i)).isoformat() for i in reversed(range(2 * length)))
+    return days[length:], days[:length]
+
+
+def _rolling_comparison(series, metric, windows, length):
+    current, previous = (_ranking_value(series, metric, days) for days in windows)
+    result = {"status": "unavailable", "days": length}
+    if current is None or previous is None:
+        return result
+    delta = current - previous
+    return {**result, "status": "available", "current": current, "previous": previous,
+            "delta": delta, "rate": delta / abs(previous) if previous else None,
+            "direction": "up" if delta > 0 else "down" if delta < 0 else "flat"}
+
+
+def _group_model_series(store: WorkbookStore, grain: str, *, numeric_only=False) -> dict[str, dict[str, dict]]:
     """读取鸿蒙智行下各车型最新年款的同期留存大定、交车锁单序列。"""
     names = {
         subject_name
@@ -78,8 +124,8 @@ def _group_model_series(store: WorkbookStore, grain: str) -> dict[str, dict[str,
             if int(match.group()[:4]) < latest_years[model_key]:
                 continue
         series[name] = {
-            "留存大定": parse_metric_sheet(order_sheet),
-            "交车锁单": parse_metric_sheet(lock_sheet),
+            "留存大定": parse_metric_sheet(order_sheet, numeric_metrics_only=numeric_only),
+            "交车锁单": parse_metric_sheet(lock_sheet, numeric_metrics_only=numeric_only),
         }
     if grain == "day":
         names_by_key = {compact_text(name): name for name in series}
@@ -341,7 +387,7 @@ def _metrics_by_period(
     return result
 
 
-def _history_rows(metrics_by_period: dict[str, dict]) -> list[list]:
+def _history_rows(metrics_by_period: dict[str, dict], comparisons=None) -> list[list]:
     """按当前主体的明细周期生成经营表现行。"""
     previous_values = {}
     rows = []
@@ -350,7 +396,9 @@ def _history_rows(metrics_by_period: dict[str, dict]) -> list[list]:
         for metric, value in values.items():
             previous = previous_values.get(metric)
             row.append(value)
-            row.append((value - previous) / abs(previous) if previous else "—")
+            rate = comparisons[period][metric].get("rate") if comparisons is not None else (
+                (value - previous) / abs(previous) if previous else None)
+            row.append(rate if rate is not None else "—")
         rows.append(row)
         previous_values = values
     return rows
@@ -511,11 +559,17 @@ class OverviewModule:
 
     def build(self, store: WorkbookStore, subject: Subject) -> Dashboard | None:
         members = aggregate_members(subject.name)
+        daily_series = {}
+        cutoff = None
         grains_data: dict[str, dict] = {}
         sources: list[SourceRef] = []
         for grain in ("day", "week", "month"):
             order_found = store.find_subject_sheet("大定选配比例", subject.name, grain)
             lock_found = store.find_subject_sheet("锁单选配比例", subject.name, grain)
+            if grain == "day":
+                ends = [_daily_comparison_source(order_found, ("大定", "留存大定"), daily_series),
+                        _daily_comparison_source(lock_found, ("交车锁单", "已交付"), daily_series)]
+                cutoff = min(ends) if all(ends) else None
             order_chart = None if order_found else store.find_chart_data("大定选配比例", subject.name, grain)
             lock_chart = None if lock_found else store.find_chart_data("锁单选配比例", subject.name, grain)
             if not any((order_found, lock_found, order_chart, lock_chart)):
@@ -581,20 +635,29 @@ class OverviewModule:
 
         # KPI 与经营指标趋势按两张主体明细 Sheet 的共同周期计算。
         # “汇总代际”只在子主体型板块过滤，不参与集团/品牌 KPI 与趋势的计算。
+        for grain, gd in grains_data.items():
+            if grain == "day":
+                continue
+            length = 7 if grain == "week" else 30
+            windows = {p: _rolling_days(p, grain, cutoff) for p in gd["periods"]}
+            gd["windows"] = windows
+            gd["comparisons"] = {p: {m: _rolling_comparison(daily_series, m, windows[p], length)
+                                      for m in metrics} for p, metrics in gd["metrics_by_period"].items()}
         history_options = {
             grain: {
-                "columns": HISTORY_COLUMNS,
+                "columns": [("近7天环比" if grain == "week" else "近30天环比") if c == "环比" and grain != "day" else c for c in HISTORY_COLUMNS],
                 "formats": HISTORY_FORMATS,
-                "rows": _history_rows(gd["metrics_by_period"]),
+                "rows": _history_rows(gd["metrics_by_period"], gd.get("comparisons")),
             }
             for grain, gd in grains_data.items()
         }
 
         views = {}
+        rolling_models = _group_model_series(store, "day", numeric_only=True) if subject.type == "group" else {}
         for grain, gd in grains_data.items():
             periods = gd["periods"]
             lock_data = gd["lock"]
-            model_series = _group_model_series(store, grain) if subject.type == "group" else {}
+            model_series = (_group_model_series(store, "day") if grain == "day" and subject.type == "group" else rolling_models)
             pages = {}
             lock_share_issues: list[tuple[str, str, tuple[str, ...]]] = []
             for period in periods:
@@ -628,6 +691,9 @@ class OverviewModule:
                         section("history_table", "经营指标趋势", {"granularities": history_options, "default": grain}, "全部明细周期 · 环比涨跌幅", "full", gd["order_source"]),
                     ],
                 }
+                if grain != "day":
+                    for card in pages[period]["kpis"]:
+                        card["comparison"] = gd["comparisons"][period][card["label"]]
                 if share_title and share_rows:
                     pages[period]["sections"].insert(2, section(
                         "donut", share_title, {"color": "blue", "rows": share_rows}, "交车锁单口径", "half", gd["lock_source"],
@@ -642,14 +708,20 @@ class OverviewModule:
                         ),
                         None,
                     )
-                    rise_rankings = _rise_rankings_with_empty(model_series, period, previous_period)
-                    drop_rankings = _drop_rankings(model_series, period, previous_period)
+                    current_period = period
+                    ranking_label = "较上一日"
+                    if grain != "day":
+                        current_period, previous_period = gd["windows"][period]
+                        length = 7 if grain == "week" else 30
+                        ranking_label = f"近{length}天较前{length}天"
+                    rise_rankings = _rise_rankings_with_empty(model_series, current_period, previous_period)
+                    drop_rankings = _drop_rankings(model_series, current_period, previous_period)
                     if drop_rankings:
                         pages[period]["sections"].insert(2, section(
                             "drop_rank_cards",
                             "车型留存大定与交车锁单跌幅排行",
                             drop_rankings,
-                            f"较上一{ {'day': '日', 'week': '周', 'month': '月'}[grain] } · 仅展示环比下降车型",
+                            f"{ranking_label} · 仅展示环比下降车型",
                             "full",
                             gd["lock_source"],
                         ))
@@ -658,7 +730,7 @@ class OverviewModule:
                             "rise_rank_cards",
                             "车型留存大定与交车锁单涨幅排行",
                             rise_rankings,
-                            f"较上一{ {'day': '日', 'week': '周', 'month': '月'}[grain] } · 仅展示环比上升车型；本期未结束时，以当前累计对比上一完整周期，非同进度比较",
+                            f"{ranking_label} · 仅展示环比上升车型",
                             "full",
                             gd["lock_source"],
                         ))
