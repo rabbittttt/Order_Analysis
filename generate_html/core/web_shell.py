@@ -34,11 +34,15 @@ def b64gzip(text: str) -> str:
     return base64.b64encode(gzip_text(text)).decode("ascii")
 
 
+def _dashboard_script(template_dir: Path) -> bytes:
+    return b"\n".join((template_dir / name).read_bytes() for name in ("mix_comparison.js", "dashboard.js"))
+
+
 def write_static_shell(main_manifest: dict, raw_blocks: dict, dashboard_blocks: dict,
                        template_dir: Path, output_file: Path, *, before_replace=None) -> None:
     html = (template_dir / "dashboard.html").read_text(encoding="utf-8")
     css = (template_dir / "dashboard.css").read_text(encoding="utf-8")
-    javascript = (template_dir / "dashboard.js").read_text(encoding="utf-8")
+    javascript = _dashboard_script(template_dir).decode("utf-8")
     trend_annotations = (template_dir / "trend_annotations.js").read_text(encoding="utf-8")
     logo_path = template_dir / "brand-logo.png"
     logo_data = base64.b64encode(logo_path.read_bytes()).decode("ascii")
@@ -80,7 +84,7 @@ def render_dynamic_shell(template_dir: Path, runtime: Path) -> str:
 
     html = (template_dir / "dashboard.html").read_text(encoding="utf-8")
     css = asset((template_dir / "dashboard.css").read_bytes(), ".css")
-    javascript = asset((template_dir / "dashboard.js").read_bytes(), ".js")
+    javascript = asset(_dashboard_script(template_dir), ".js")
     annotations = asset((template_dir / "trend_annotations.js").read_bytes(), ".js")
     logo = asset((template_dir / "brand-logo.png").read_bytes(), ".png")
     html = html.replace('<style>__DASHBOARD_CSS__</style>', f'<link rel="stylesheet" href="{css}">')
@@ -92,7 +96,7 @@ def render_dynamic_shell(template_dir: Path, runtime: Path) -> str:
     html = html.replace('__BRAND_LOGO__', logo)
     if '__DASHBOARD_' in html:
         raise ValueError("Unresolved dynamic template placeholder")
-    build_hashes = {name: hashlib.sha256((template_dir / name).read_bytes()).hexdigest() for name in ("dashboard.html", "dashboard.css", "dashboard.js", "trend_annotations.js", "brand-logo.png")}
+    build_hashes = {name: hashlib.sha256((template_dir / name).read_bytes()).hexdigest() for name in ("dashboard.html", "dashboard.css", "dashboard.js", "mix_comparison.js", "trend_annotations.js", "brand-logo.png")}
     _write_text_atomic(runtime / "web-build.json", json_text(build_hashes))
     _write_text_atomic(entry, html)
     return html

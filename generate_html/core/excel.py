@@ -1446,7 +1446,8 @@ class WorkbookStore:
                 seen.add(id(value))
             if isinstance(value, dict):
                 matches = self._source_aliases.get((value.get("file"), value.get("sheet")))
-                if matches:
+                # A caller may already have expanded a merged sheet into individual physical links.
+                if matches and not value.get("physical_source"):
                     value["file"], value["sheet"] = matches[0][0].path.name, matches[0][1].title
                     if len(matches) > 1:
                         value["source_files"] = list(dict.fromkeys(item.path.name for item, _ in matches))
@@ -1796,14 +1797,16 @@ class WorkbookStore:
 _METRIC_SHEET_CACHE = weakref.WeakKeyDictionary()
 
 
-def parse_metric_sheet(sheet: Any, *, numeric_metrics_only: bool = False) -> dict[str, dict[str, Any]]:
+def parse_metric_sheet(sheet: Any, *, numeric_metrics_only: bool = False,
+                       strict_options: bool = False) -> dict[str, dict[str, Any]]:
     """Parse one metric sheet once per build.
 
     Dashboard modules only read the returned structure.  Caching by Worksheet
     identity avoids reparsing the same order/lock sheet for every subject and
     every period while allowing closed workbooks to be garbage-collected.
     """
-    cached = _METRIC_SHEET_CACHE.get(sheet, {}).get(numeric_metrics_only)
+    cache_key = (numeric_metrics_only, strict_options)
+    cached = _METRIC_SHEET_CACHE.get(sheet, {}).get(cache_key)
     if cached is not None:
         return cached
     period_label = _daily_period if grain_from_sheet(sheet.title) == "day" else display_period
@@ -1832,6 +1835,23 @@ def parse_metric_sheet(sheet: Any, *, numeric_metrics_only: bool = False) -> dic
             if period not in result:
                 continue
             cell = sheet.cell(row, offset)
+            if strict_options:
+                # Stage comparisons must retain count-only rows and distinguish blank cells from zero.
+                data = result[period]
+                if current_stat == "数量" and category == "数量":
+                    metrics = data["metrics"]
+                    metrics[current_metric] = None if current_metric in metrics else _quantity_value(cell.value)
+                elif current_stat in ("占比", "数量"):
+                    options = data["structures"].setdefault(current_metric, {})
+                    option = options.setdefault(category, {"label": category})
+                    field = "count" if current_stat == "数量" else "share"
+                    if field in option:
+                        option["ambiguous"] = True
+                    elif field == "count":
+                        option[field] = _quantity_value(cell.value)
+                    else:
+                        option[field] = cell_number(cell, rate=True, default=None)
+                continue
             if current_stat == "数量" and category == "数量":
                 value = cell_number(cell, default=None if numeric_metrics_only else 0.0)
                 if value is not None:
@@ -1847,7 +1867,10 @@ def parse_metric_sheet(sheet: Any, *, numeric_metrics_only: bool = False) -> dic
     # Counts and shares are independent blocks; their row order is not a contract.
     for period, data in result.items():
         for metric, rows in data["structures"].items():
+            if strict_options:
+                data["structures"][metric] = list(rows.values())
+                continue
             for entry in rows:
                 entry["count"] = counts.get((period, metric, entry["label"]))
-    _METRIC_SHEET_CACHE.setdefault(sheet, {})[numeric_metrics_only] = result
+    _METRIC_SHEET_CACHE.setdefault(sheet, {})[cache_key] = result
     return result

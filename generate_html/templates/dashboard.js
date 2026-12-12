@@ -841,6 +841,10 @@
     bindChannelPanels();
     bindSkuHeatmaps();
     bindTrendAnnotations(page.sections);
+    window.MixComparison?.bind({
+      subjects: DATA.subjects, subject: subject(), moduleId, grain: state.grain, period: state.period,
+      getDashboard, jumpToSource, esc, fmt
+    });
     alignOverviewChartScrollbars();
     document.querySelectorAll("[data-panel-source]").forEach(button=>button.onclick=()=>jumpToSource(page.sections[Number(button.dataset.panelSource)]?.source));
     document.querySelectorAll("[data-combo-switch]").forEach(button=>button.onclick=()=>{

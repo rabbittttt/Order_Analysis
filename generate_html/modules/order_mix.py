@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date, datetime, timedelta, timezone
 
 from core.components import kpi, section, table
 from core.excel import WorkbookStore, latest_detail_period, parse_metric_sheet
@@ -36,6 +37,92 @@ def _visible_option(dimension: str, row: dict) -> bool:
     return "电池包" not in dimension or row["share"] != 0
 
 
+# Only dimensions representing a single choice may contribute a distribution distance.
+_SINGLE_CHOICE = {"动力", "版本", "外观", "外观颜色", "内饰", "内饰颜色", "轮毂", "电池包"}
+_STAGE_BASES = {
+    "small": ("净小订", "留存小订", "小订"),
+    "order": ("净大定", "留存大定", "大定"),
+    "lock": ("交车锁单", "锁单"),
+}
+
+
+def _option_base(kind, dimension, metrics, options):
+    """Validate a denominator against the reported quantities and rounded shares."""
+    # A merged sheet can contain options introduced only in another date range.
+    options = [row for row in options if row.get("count") is not None or row.get("share") is not None]
+    measured = [(row.get("count"), row.get("share")) for row in options if not row.get("ambiguous")]
+    if not measured:
+        return None, None, False
+
+    def matches(base):
+        # Counts may be rounded to units and published shares to 0.01 percentage point.
+        return all((count is None or count <= base)
+                   and (share is None or 0 <= share <= 1)
+                   and (count is None or share is None or abs(count - base * share) <= .5 + base * .00005)
+                   for count, share in measured)
+
+    if (dimension in _SINGLE_CHOICE and len(measured) == len(options)
+            and all(count is not None and share is not None for count, share in measured)):
+        total = sum(count for count, _ in measured)
+        share_sum = sum(share for _, share in measured)
+        if total > 0 and abs(share_sum - 1) <= .00005 * len(measured) + 1e-9 and matches(total):
+            return total, dimension + "有效选配数", True
+
+    candidates = {}
+    for name in (dimension, *_STAGE_BASES[kind]):
+        base = metrics.get(name)
+        if base is not None and matches(base):
+            candidates.setdefault(base, name)
+    if len(candidates) == 1:
+        base, name = next(iter(candidates.items()))
+        return base, name, False
+    return None, None, False
+
+
+def _daily_mix_facts(kind, sheet, sources):
+    data = parse_metric_sheet(sheet, strict_options=True)
+    today = datetime.now(timezone(timedelta(hours=8))).date()
+    dates = []
+    for label, record in data.items():
+        try:
+            day = date.fromisoformat(label)
+        except ValueError:
+            continue
+        if day < today and (any(value is not None for value in record["metrics"].values())
+                            or any(row.get("count") is not None or row.get("share") is not None
+                                   for rows in record["structures"].values() for row in rows)):
+            dates.append(label)
+    dates.sort()
+    dimensions = {}
+    for index, day in enumerate(dates):
+        metrics = data[day]["metrics"]
+        for name, rows in data[day]["structures"].items():
+            options = [row for row in rows if row["label"] not in {"合计", "总计", "汇总", "累计"}]
+            if not options:
+                continue
+            if name not in dimensions:
+                dimensions[name] = {"name": name, "exclusive": name in _SINGLE_CHOICE, "rows": {},
+                                    "bases": [None] * len(dates), "basis": [None] * len(dates),
+                                    "complete": [False] * len(dates)}
+            dim = dimensions[name]
+            base, basis, complete = _option_base(kind, name, metrics, options)
+            dim["bases"][index], dim["basis"][index], dim["complete"][index] = base, basis, complete
+            for option in options:
+                label = option["label"]
+                if label not in dim["rows"]:
+                    dim["rows"][label] = {"label": label, "counts": [None] * len(dates)}
+                row = dim["rows"][label]
+                if not option.get("ambiguous"):
+                    row["counts"][index] = option.get("count")
+                if row["counts"][index] is None and option.get("share") is not None:
+                    # Preserve the published name without reconstructing a count from the percentage.
+                    row.setdefault("uncounted", []).append(index)
+    for dim in dimensions.values():
+        dim["rows"] = list(dim["rows"].values())
+    return {"dates": dates, "sources": [{**source.to_dict(), "physical_source": True} for source in sources],
+            "dimensions": list(dimensions.values())}
+
+
 class MixModule:
     def __init__(self, kind: str):
         self.kind = kind
@@ -48,6 +135,7 @@ class MixModule:
 
     def build(self, store: WorkbookStore, subject: Subject) -> Dashboard | None:
         grains_data: dict[str, dict] = {}
+        daily_facts = None
         sources: list[SourceRef] = []
         for grain in ("day", "week", "month"):
             found = store.find_subject_sheet(self.keyword, subject.name, grain)
@@ -64,6 +152,8 @@ class MixModule:
                 "periods": periods,
                 "source": data_source,
             }
+            if grain == "day" and subject.type == "generation":
+                daily_facts = _daily_mix_facts(self.kind, sheet, store.expand_sources([data_source]))
             sources.append(data_source)
         if not grains_data:
             return None
@@ -146,6 +236,8 @@ class MixModule:
                 }
                 previous = data
             views[grain] = {"periods": periods, "default_period": latest_detail_period(periods), "pages": pages}
+        if daily_facts:
+            views["day"]["mix_facts"] = daily_facts
         return Dashboard(self.id, subject.id, views, sources) if views else None
 
 
