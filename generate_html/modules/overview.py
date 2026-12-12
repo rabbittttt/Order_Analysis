@@ -4,7 +4,7 @@ from calendar import monthrange
 import logging
 import math
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from core.components import kpi, section
 from core.discovery import BRAND_ORDER
@@ -67,13 +67,17 @@ def _daily_comparison_source(found, metrics, series):
     return max(ends, default=None)
 
 
-def _rolling_days(period, grain, cutoff):
+def _rolling_days(period, grain, cutoff, today):
     start = _calendar_start(period, grain)
-    if not cutoff or not start or cutoff < start:
+    if not cutoff or not start or start > today:
+        return (), ()
+    # 周一或月初也可以用截至昨天的两个完整窗口。
+    yesterday = today - timedelta(days=1)
+    if cutoff < min(start, yesterday):
         return (), ()
     length = 7 if grain == "week" else 30
     period_days = 7 if grain == "week" else monthrange(start.year, start.month)[1]
-    end = min(cutoff, start + timedelta(days=period_days - 1))
+    end = min(cutoff, yesterday, start + timedelta(days=period_days - 1))
     days = tuple((end - timedelta(days=i)).isoformat() for i in reversed(range(2 * length)))
     return days[length:], days[:length]
 
@@ -635,11 +639,12 @@ class OverviewModule:
 
         # KPI 与经营指标趋势按两张主体明细 Sheet 的共同周期计算。
         # “汇总代际”只在子主体型板块过滤，不参与集团/品牌 KPI 与趋势的计算。
+        today = datetime.now(timezone(timedelta(hours=8))).date()
         for grain, gd in grains_data.items():
             if grain == "day":
                 continue
             length = 7 if grain == "week" else 30
-            windows = {p: _rolling_days(p, grain, cutoff) for p in gd["periods"]}
+            windows = {p: _rolling_days(p, grain, cutoff, today) for p in gd["periods"]}
             gd["windows"] = windows
             gd["comparisons"] = {p: {m: _rolling_comparison(daily_series, m, windows[p], length)
                                       for m in metrics} for p, metrics in gd["metrics_by_period"].items()}
