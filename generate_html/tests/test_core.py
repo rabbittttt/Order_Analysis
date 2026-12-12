@@ -18,7 +18,7 @@ from modules.option_fee import OptionFeeModule, _option_layout, _period_groups, 
 from modules.order_mix import LockMixModule, OrderMixModule, SmallOrderMixModule
 from modules.cancellation import CancellationModule, parse_select_retreat
 from modules.conversion import ConversionModule
-from modules.overview import OverviewModule, _drop_rankings, _group_model_series, _lock_share_rows, _log_lock_share_issues, _period_range_text, _rise_rankings
+from modules.overview import OverviewModule, _rolling_days, _drop_rankings, _group_model_series, _lock_share_rows, _log_lock_share_issues, _period_range_text, _rise_rankings
 from modules.sku import SkuModule, find_header_row
 
 
@@ -562,6 +562,25 @@ class SubjectParsingTests(unittest.TestCase):
         self.assertEqual(section["source"]["sheet"], chart.title)
         self.assertEqual(section["data"]["totals"], [9, 0, 17])
         self.assertEqual(section["data"]["series"], [])
+
+    def test_overview_rolling_windows_exclude_today_and_keep_historical_end_dates(self):
+        today = date(2026, 12, 12)
+        for grain, period, as_of, cutoff, expected in (
+            ("week", "26WK50", today, today, "2026-12-11"),
+            ("month", "26-12", today, today, "2026-12-11"),
+            ("week", "26WK50", today, date(2026, 12, 10), "2026-12-10"),
+            ("week", "26WK49", today, today, "2026-12-06"),
+            ("month", "26-11", today, today, "2026-11-30"),
+            ("week", "26WK50", date(2026, 12, 7), date(2026, 12, 7), "2026-12-06"),
+            ("month", "26-12", date(2026, 12, 1), date(2026, 11, 30), "2026-11-30"),
+        ):
+            with self.subTest(grain=grain, period=period, as_of=as_of, cutoff=cutoff):
+                current, previous = _rolling_days(period, grain, cutoff, as_of)
+                length = 7 if grain == "week" else 30
+                self.assertEqual(current[-1], expected)
+                self.assertEqual((len(current), len(previous)), (length, length))
+                self.assertEqual(date.fromisoformat(previous[-1]) + timedelta(days=1), date.fromisoformat(current[0]))
+        self.assertEqual(_rolling_days("27-01", "month", date(2027, 1, 1), today), ((), ()))
 
     def test_overview_rolling_comparisons_use_daily_totals_at_selected_period_end(self):
         name = "问界"
