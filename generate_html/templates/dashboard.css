@@ -38,6 +38,9 @@
   --shadow-md:0 8px 24px rgba(11,13,23,.08);
   --radius:20px;
   --radius-sm:10px;
+  --control-height:36px;
+  --control-line:#8490a2;
+  --control-radius:8px;
 }
 
 * {
@@ -125,13 +128,56 @@ button {
   outline-offset:3px;
 }
 
+/* Full-size form controls share a baseline. Keep tabs, chips and table tools compact. */
+@media (max-width:640px) {
+  :root {--control-height:44px}
+}
+
+.topbar .filters select,
+.hourly-toolbar select,
+#trendAnnotationForm :is(input,select),
+.raw-file-picker select,
+.raw-toolbar :is(select,input[type=search]),
+.raw-freeze-toggle,
+.raw-toolbar #clearRawSearch,
+.raw-pagination button,
+.trend-annotation-button,
+.panel-source,
+.combo-controls button,
+.export-button {
+  min-height:var(--control-height);
+  padding:0 12px;
+  border:1px solid var(--control-line);
+  border-radius:var(--control-radius);
+  background:var(--card);
+  color:var(--ink);
+  font:600 var(--font-body)/1.4 var(--ui-font);
+}
+
+.topbar .filters select,
+.hourly-toolbar select,
+#trendAnnotationForm :is(input,select),
+.raw-file-picker select,
+.raw-toolbar :is(select,input[type=search]) {
+  height:var(--control-height);
+  font-weight:400;
+}
+
+.topbar .filters select:enabled:hover,
+.hourly-toolbar select:enabled:hover,
+#trendAnnotationForm :is(input,select):enabled:hover,
+.raw-file-picker select:enabled:hover,
+.raw-toolbar :is(select,input[type=search]):enabled:hover {
+  border-color:var(--primary);
+}
+
 /* Header & Topbar Filters */
 .topbar {
   position:relative;
   display:grid;
   flex:0 0 auto;
   grid-template-columns:auto minmax(0,1fr);
-  grid-template-rows:32px auto;
+  grid-template-rows:var(--control-height) auto;
   column-gap:16px;
   row-gap:0;
   min-height:64px;
@@ -179,7 +225,7 @@ button {
   grid-column:2;
   grid-row:1/-1;
   display:grid;
-  grid-template-rows:32px auto;
+  grid-template-rows:var(--control-height) auto;
   min-width:0;
 }
 
@@ -191,7 +237,7 @@ button {
   align-items:center;
   gap:10px;
   width:100%;
-  height:32px;
+  height:var(--control-height);
   min-width:0;
   overflow-x:auto;
   overflow-y:hidden;
@@ -244,7 +290,7 @@ button {
   max-width:none;
   grid-template-columns:180px 140px 180px;
   align-items:center;
-  gap:5px;
+  gap:8px;
 }
 
 .topbar .filters[data-mode=window] {
@@ -269,13 +315,6 @@ button {
   width:100%;
   min-width:0;
   max-width:100%;
-  height:32px;
-  padding:0 10px;
-  border:1px solid var(--line);
-  border-radius:999px;
-  background:var(--surface-muted);
-  color:var(--ink);
-  font-size:var(--font-body);
 }
 
 .topbar .filters select:disabled {
@@ -299,26 +338,26 @@ button {
   display:flex;
   width:100%;
   min-width:0;
-  height:30px;
-  padding:1px;
-  border:1px solid var(--line);
-  border-radius:999px;
-  background:var(--surface-muted);
+  height:var(--control-height);
+  padding:2px;
+  border:1px solid var(--control-line);
+  border-radius:var(--control-radius);
+  background:var(--card);
 }
 
 .topbar .segments button {
   flex:1 1 0;
   min-width:0;
-  min-height:26px;
   padding:0 6px;
   border:0;
-  border-radius:999px;
+  border-radius:5px;
   background:transparent;
-  color:var(--muted);
+  color:var(--ink);
   font-size:var(--font-body);
-  font-weight:650;
+  font-weight:600;
 }
 
+.topbar .segments button:enabled:hover,
 .topbar .segments button.active {
   background:var(--primary-soft);
   color:var(--primary-strong);
@@ -754,26 +793,19 @@ button {
 .panel-source {
   display:flex;
   align-items:center;
-  gap:5px;
+  gap:8px;
   flex:0 0 auto;
-  min-height:44px;
-  padding:0 12px;
-  border:1px solid var(--line);
-  border-radius:999px;
-  background:var(--card);
-  color:var(--primary-strong);
-  font-size:var(--font-body);
-  font-weight:650;
 }
 
 .panel-source:hover {
   background:var(--primary-soft);
-  border-color:var(--line-strong);
+  color:var(--primary-strong);
+  border-color:var(--primary);
 }
 
 .panel-source svg {
-  width:14px;
-  height:14px;
+  width:16px;
+  height:16px;
   fill:none;
   stroke:currentColor;
   stroke-width:1.8;
@@ -1628,29 +1660,19 @@ button {
 
 .combo-controls {
   display:flex;
-  gap:7px;
+  gap:8px;
   flex-wrap:wrap;
   margin-bottom:10px;
 }
 
-.combo-controls button {
-  min-height:40px;
-  border:1px solid var(--line);
-  border-radius:999px;
-  padding:0 11px;
-  background:var(--card);
-  color:var(--ink-2);
-  font-size:var(--font-body);
-  font-weight:650;
-}
-
 .combo-controls button:hover {
-  border-color:var(--line-strong);
+  border-color:var(--primary);
+  background:var(--primary-soft);
   color:var(--primary-strong);
 }
 
 .combo-controls button.active {
-  border-color:var(--primary-soft);
+  border-color:var(--primary);
   background:var(--primary-soft);
   color:var(--primary-strong);
 }
@@ -2101,13 +2123,6 @@ button {
 .hourly-toolbar select {
   min-width:0;
   max-width:100%;
-  height:30px;
-  border:1px solid var(--line);
-  border-radius:999px;
-  background:var(--card);
-  color:var(--ink);
-  padding:0 8px;
-  font-size:var(--font-body);
 }
 
 .cancel-ranking {
@@ -2325,10 +2340,10 @@ button {
   display:flex;
   flex:0 0 auto;
   max-width:100%;
-  flex-wrap:nowrap;
+  flex-wrap:wrap;
   align-items:center;
   justify-content:flex-end;
-  gap:6px;
+  gap:8px;
   margin-left:auto;
 }
 
@@ -2357,26 +2372,16 @@ button {
 .trend-annotation-tooltip dl {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 18px;margin:6px 0 0;white-space:normal}
 .trend-annotation-tooltip dd {margin:0;text-align:right;font-variant-numeric:tabular-nums}
 
-.trend-annotation-button {
-  min-height:34px;
-  padding:4px 10px;
-  border:1px solid var(--line);
-  border-radius:999px;
-  background:var(--card);
-  color:var(--ink);
-  font:inherit;
-  font-size:var(--font-body);
-  cursor:pointer;
-}
-
 .trend-annotation-button:hover,
 .trend-annotation-button[aria-expanded="true"] {
   border-color:var(--primary);
-  color:var(--primary);
+  background:var(--primary-soft);
+  color:var(--primary-strong);
 }
 
 .trend-annotation-button:focus-visible {outline:2px solid var(--primary);outline-offset:2px}
 .trend-annotation-button.primary {background:var(--primary);border-color:var(--primary);color:#fff}
+.trend-annotation-button.primary:enabled:hover {background:var(--primary-strong);border-color:var(--primary-strong)}
 .trend-annotation-box {fill:#fff4e7;stroke:#c27b38}
 .trend-annotation-label {fill:#74380d;font-size:var(--font-caption);font-weight:650}
 .trend-annotation-stem {stroke:#a45115;stroke-width:1;stroke-dasharray:3 2}
@@ -2410,17 +2415,10 @@ button {
 #trendAnnotationForm select {
   width:100%;
   min-width:0;
-  min-height:38px;
-  font:inherit;
-  padding:6px 10px;
-  border:1px solid var(--line);
-  border-radius:999px;
-  color:var(--ink);
-  background:var(--card);
 }
 
 .trend-annotation-text-field,.trend-annotation-form-actions,#trendAnnotationError {grid-column:1/-1}
-.trend-annotation-form-actions {display:flex;justify-content:flex-end;gap:6px}
+.trend-annotation-form-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 #trendAnnotationError {margin:0;color:#a21515;font-size:var(--font-body)}
 .trend-annotation-filter {display:flex;gap:16px;margin-top:16px;font-size:var(--font-body)}
 .trend-annotation-filter input {accent-color:var(--primary)}
@@ -2494,7 +2492,7 @@ button {
 
 .raw-toolbar {
   display:flex;
-  gap:10px;
+  gap:8px;
   align-items:end;
   padding:14px 16px;
   border-bottom:1px solid var(--line);
@@ -2507,15 +2505,6 @@ button {
   font-size:var(--font-caption);
   color:var(--muted);
   font-weight:650;
-}
-
-.raw-toolbar select,
-.raw-toolbar input {
-  border:1px solid var(--line);
-  border-radius:999px;
-  padding:0 10px;
-  background:var(--card);
-  height:34px;
 }
 
 .raw-toolbar input {min-width:190px}
@@ -2548,7 +2537,7 @@ button {
   display:flex;
   flex-wrap:wrap;
   max-width:100%;
-  gap:6px;
+  gap:8px;
   align-items:center;
 }
 
@@ -2556,14 +2545,7 @@ button {
   display:flex!important;
   grid-template-columns:none!important;
   align-items:center;
-  gap:6px!important;
-  height:34px;
-  min-height:34px;
-  padding:0 10px;
-  border:1px solid var(--line);
-  border-radius:999px;
-  background:#fff;
-  color:var(--ink);
+  gap:8px!important;
   cursor:pointer;
   user-select:none;
 }
@@ -2576,8 +2558,8 @@ button {
 
 .raw-toolbar .raw-freeze-toggle input {
   min-width:0;
-  width:15px;
-  height:15px;
+  width:16px;
+  height:16px;
   margin:0;
   accent-color:var(--primary);
 }
@@ -2590,40 +2572,31 @@ button {
 }
 
 .raw-toolbar #clearRawSearch {
-  height:34px;
-  min-height:34px;
-  padding:0 12px;
-  border:1px solid var(--line);
-  border-radius:999px;
-  background:var(--card);
-  color:var(--ink);
-  font:600 var(--font-body) var(--ui-font);
   white-space:nowrap;
 }
 
 .raw-toolbar #clearRawSearch:disabled {opacity:.55;cursor:not-allowed}
 
 .export-button {
-  border:0;
-  padding:0 12px;
-  font-weight:650;
+  border-color:var(--primary);
   color:#fff;
   white-space:nowrap;
-  height:34px;
   background:var(--primary);
-  border-radius:999px;
 }
 
-.export-button:hover:not(:disabled) {background:var(--primary-strong)}
+.export-button:hover:not(:disabled) {background:var(--primary-strong);border-color:var(--primary-strong)}
 .export-button:disabled {opacity:.55;cursor:not-allowed}
 
 .export-button.secondary {
   background:var(--card);
-  color:var(--primary-strong);
-  border:1px solid #c7d7fe;
+  color:var(--ink);
+  border-color:var(--control-line);
 }
 
+.raw-toolbar #clearRawSearch:enabled:hover,
+.raw-pagination button:enabled:hover,
 .export-button.secondary:hover:not(:disabled) {
+  color:var(--primary-strong);
   background:var(--primary-soft);
   border-color:var(--primary);
 }
@@ -2712,17 +2685,6 @@ button {
   gap:12px;
   padding:10px 0;
   flex-wrap:wrap;
-}
-
-.raw-pagination button {
-  border:1px solid var(--line);
-  border-radius:999px;
-  background:var(--card);
-  color:var(--ink);
-  padding:0 14px;
-  cursor:pointer;
-  min-height:34px;
-  height:34px;
 }
 
 .raw-search-error {
@@ -2831,7 +2793,6 @@ button {
     grid-row:2;
     width:100%;
     min-width:0;
-    gap:4px;
     grid-template-columns:minmax(0,1.2fr) 140px minmax(100px,1fr);
   }
   .topbar .filters[data-mode=window] {grid-template-columns:minmax(180px,1fr) minmax(160px,1fr)}
@@ -2867,10 +2828,6 @@ button {
   .pie-chart {grid-template-columns:minmax(150px,.8fr) minmax(0,1.2fr);gap:10px}
   .rhythm-legend {justify-content:flex-start;gap:5px 10px}
   .topbar {padding-inline:10px}
-  .topbar .filters {gap:5px}
-  .topbar .filters select {height:32px;padding:0 7px;font-size:var(--font-body)}
-  .topbar .segments {height:30px}
-  .topbar .segments button {min-height:26px;padding:0 4px;font-size:var(--font-body)}
   .topbar .quick-generation-filter {width:100%;max-width:100%;justify-content:flex-start}
   .topbar .quick-generation-list {
     flex:1 1 0;
@@ -2885,15 +2842,14 @@ button {
   .topbar .quick-generation-button {flex:0 0 auto}
   .raw-layout>.file-list {display:none}
   .raw-file-picker {display:grid;gap:6px;min-width:0;color:var(--muted);font-size:var(--font-caption)}
-  .raw-file-picker select {width:100%;min-width:0;max-width:100%;height:38px;padding:8px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);font-size:var(--font-body)}
+  .raw-file-picker select {width:100%;min-width:0;max-width:100%}
   .raw-toolbar {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:stretch}
   .raw-toolbar>.raw-title,.raw-toolbar>label,.raw-search-group,.raw-freeze-controls {grid-column:1/-1;min-width:0}
   .raw-search-group label {flex:1 1 auto;min-width:0}
   .raw-title strong {overflow-wrap:anywhere}
-  .raw-toolbar input[type=search],.raw-toolbar select {width:100%;min-width:0;max-width:100%;height:38px;min-height:38px}
-  .raw-toolbar #clearRawSearch,.raw-toolbar .export-button {width:max-content;justify-self:start;height:38px;min-height:38px}
-  .raw-freeze-toggle {height:38px;min-height:38px;flex:0 0 auto}
-  .raw-pagination button {height:38px;min-height:38px;padding:0 12px}
+  .raw-toolbar input[type=search],.raw-toolbar select {width:100%;min-width:0;max-width:100%}
+  .raw-toolbar #clearRawSearch,.raw-toolbar .export-button {width:max-content;justify-self:start}
+  .raw-freeze-toggle {flex:0 0 auto}
 }
 
 @media (max-width:640px) {
@@ -2947,7 +2903,6 @@ button {
     width:100%;
     min-width:0;
     grid-template-columns:116px minmax(0,1fr);
-    gap:5px;
     overflow:visible;
   }
   .topbar .filters label:first-child {grid-column:1/-1}
@@ -2996,7 +2951,6 @@ button {
   .rank-card li .rank-rate {min-width:42px;font-size:var(--font-caption)}
   .trend-annotation-actions .trend-annotation-button,
   .trend-annotation-actions .panel-source {
-    font-size:var(--font-caption);
     padding-inline:8px;
   }
 }
@@ -3034,9 +2988,9 @@ button {
   min-height:64px;
   max-height:64px;
   grid-template-columns:auto minmax(0,1fr);
-  grid-template-rows:32px 24px;
+  grid-template-rows:var(--control-height) 24px;
   gap:0 16px;
-  padding:4px 24px;
+  padding:2px 24px;
 }
 
 .planhub-embedded .topbar>.brand,
@@ -3062,7 +3016,7 @@ button {
   justify-content:flex-start;
   gap:8px;
   width:100%;
-  height:32px;
+  height:var(--control-height);
   min-width:0;
   margin:0;
   overflow-x:auto;
@@ -3090,9 +3044,6 @@ button {
 }
 
 .planhub-embedded .topbar .filters label:first-child {grid-column:auto}
-.planhub-embedded .topbar .filters select {height:32px;padding:0 8px}
-.planhub-embedded .topbar .segments {height:32px}
-.planhub-embedded .topbar .segments button {min-height:28px}
 
 .planhub-embedded .topbar .quick-generation-filter,
 .planhub-embedded .topbar.quick-generation-wrapped>.quick-generation-filter {
@@ -3166,4 +3117,29 @@ button {
 @media (max-width:700px) {
   .planhub-embedded .topbar {column-gap:8px;padding-inline:12px}
   .planhub-embedded .module-bar {padding-inline:12px}
+}
+
+/* On phones the filters and quick picks share a horizontal strip within the 64px header. */
+@media (max-width:640px) {
+  .planhub-embedded .topbar {grid-template-rows:1fr;align-items:center}
+  .planhub-embedded .topbar .topbar-tools {
+    grid-column:2;
+    grid-row:1;
+    display:flex;
+    gap:8px;
+    min-width:0;
+    overflow-x:auto;
+    overscroll-behavior-x:contain;
+    scrollbar-width:none;
+  }
+  .planhub-embedded .topbar .topbar-end,
+  .planhub-embedded .topbar .quick-generation-filter {
+    width:max-content;
+    flex:none;
+    overflow:visible;
+    container-type:normal;
+  }
+  .planhub-embedded .topbar .filters {grid-template-columns:180px 140px 180px}
+  .planhub-embedded .topbar .filters[data-mode=window] {grid-template-columns:180px 180px}
+  .planhub-embedded .topbar .top-actions {order:1}
 }
