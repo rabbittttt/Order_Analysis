@@ -2974,7 +2974,7 @@ button {
     min-height:48px;
     padding:0 16px;
   }
-  .workspace {height:auto;overflow:visible;padding:12px 10px 20px}
+  .workspace {height:auto;overflow:visible;padding:12px 12px 20px}
   #page {height:auto;overflow:visible;scrollbar-gutter:auto}
   .kpis,.kpis.five {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .kpis.five .kpi:last-child {grid-column:1/-1}
