@@ -348,7 +348,7 @@ button {
 .topbar .quick-generation-filter>span {
   flex:0 0 auto;
   color:var(--muted);
-  font-size:11.5px;
+  font-size:12px;
   font-weight:700;
   white-space:nowrap;
 }
@@ -376,7 +376,7 @@ button {
   border-radius:999px;
   background:var(--card);
   color:var(--muted);
-  font:600 11.5px/1.15 var(--ui-font);
+  font:600 12px/1.15 var(--ui-font);
   white-space:nowrap;
   cursor:pointer;
 }
@@ -2964,7 +2964,7 @@ button {
     top:0;
     height:auto;
     min-height:48px;
-    padding:0 10px;
+    padding:0 12px;
     border-bottom:1px solid var(--line);
     overflow:visible;
   }
@@ -2972,7 +2972,7 @@ button {
   #moduleNav button {
     height:48px;
     min-height:48px;
-    padding:0 10px;
+    padding:0 16px;
   }
   .workspace {height:auto;overflow:visible;padding:12px 10px 20px}
   #page {height:auto;overflow:visible;scrollbar-gutter:auto}
@@ -2983,7 +2983,7 @@ button {
   .kpi strong {font-size:var(--font-title);line-height:1.25}
   .kpi-icon {top:13px;right:12px}
   .kpi-compare {gap:3px 5px;margin-top:8px}
-  .kpi-compare em {flex:1 1 100%;margin:0}
+  .kpi-compare em {flex:1 1 100%;margin:0;text-wrap:balance;word-break:keep-all}
   .sections {gap:10px;margin-top:12px}
   .panel {padding:12px}
   .rank-grid {grid-template-columns:1fr}
@@ -3127,7 +3127,7 @@ button {
 
 .planhub-embedded .topbar .quick-generation-filter>span {
   margin-inline-start:auto;
-  font-size:10px;
+  font-size:12px;
 }
 
 .planhub-embedded .topbar .quick-generation-filter::-webkit-scrollbar {display:none}
@@ -3139,11 +3139,11 @@ button {
   border:0;
   background:var(--card);
   color:var(--muted);
-  font-size:10px;
+  font-size:12px;
 }
 
 .planhub-embedded .topbar .quick-generation-button:hover {
-  background:var(--card);
+  background:var(--primary-soft);
   color:var(--primary-strong);
 }
 
@@ -3165,4 +3165,5 @@ button {
 
 @media (max-width:700px) {
   .planhub-embedded .topbar {column-gap:8px;padding-inline:12px}
+  .planhub-embedded .module-bar {padding-inline:12px}
 }
