@@ -3128,6 +3128,7 @@ button {
     display:flex;
     gap:8px;
     min-width:0;
+    container-type:inline-size;
     overflow-x:auto;
     overscroll-behavior-x:contain;
     scrollbar-width:none;
@@ -3135,11 +3136,10 @@ button {
   .planhub-embedded .topbar .topbar-end,
   .planhub-embedded .topbar .quick-generation-filter {
     width:max-content;
+    max-width:none;
     flex:none;
     overflow:visible;
     container-type:normal;
   }
-  .planhub-embedded .topbar .filters {grid-template-columns:180px 140px 180px}
-  .planhub-embedded .topbar .filters[data-mode=window] {grid-template-columns:180px 180px}
   .planhub-embedded .topbar .top-actions {order:1}
 }

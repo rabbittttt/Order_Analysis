@@ -78,9 +78,24 @@ class DashboardTemplateTests(unittest.TestCase):
                             self.assertAlmostEqual(float(measured["lineHeight"].removesuffix("px")), 21.85, delta=.02)
                             self.assertIn('"Noto Sans SC"', measured["fontFamily"])
                             self.assertLess(measured["brandRight"], measured["quickLeft"])
-                            self.assertLessEqual(measured["filtersBottom"], measured["quickTop"])
+                            # Touch controls plus a 24px shortcut row cannot stack inside 64px.
+                            # Phones share one scrollport. Wider screens keep two independent strips.
+                            compact = width <= 640
+                            toolbar = ".topbar-tools" if compact else ".topbar-end"
+                            shortcuts = ".topbar-tools" if compact else ".quick-generation-filter"
+                            for selector in ("#subjectSelect", "#grainSelect", "#periodSelect"):
+                                rect = frame.locator(selector).bounding_box()
+                                self.assertEqual(rect["height"], 44 if compact else 36)
+                            if compact:
+                                self.assertLess(measured["toolsRight"], measured["quickLeft"])
+                                self.assertGreater(measured["filtersBottom"], measured["quickTop"])
+                                self.assertEqual(frame.locator(toolbar).evaluate("el=>el.getBoundingClientRect().right"), width - inset)
+                                self.assertEqual(frame.locator(toolbar).evaluate("el=>el.scrollLeft"), 0)
+                                self.assertAlmostEqual(frame.locator("#subjectSelect").bounding_box()["x"], frame.locator(toolbar).bounding_box()["x"], delta=.5)
+                            else:
+                                self.assertLessEqual(measured["filtersBottom"], measured["quickTop"])
+                                self.assertEqual(measured["quickRight"], width - inset)
                             self.assertLessEqual(measured["quickBottom"], 64)
-                            self.assertEqual(measured["quickRight"], width - inset)
                             self.assertAlmostEqual(measured["labelGap"], 4, delta=.5)
                             if measured["quickFits"]:
                                 self.assertAlmostEqual(measured["lastQuickRight"], measured["quickRight"], delta=.5)
@@ -90,18 +105,18 @@ class DashboardTemplateTests(unittest.TestCase):
                             self.assertEqual(geometry()["quickLeft"], measured["quickLeft"])
                             frame.locator(".topbar").evaluate("node => node.classList.remove('quick-generation-wrapped')")
                             self.assertLessEqual(measured["scrollWidth"], width)
-                            if measured["toolsFit"]:
+                            if measured["toolsFit"] and not compact:
                                 self.assertAlmostEqual(measured["filtersRight"], measured["toolsRight"], delta=.5)
                             if artifacts:
                                 Path(artifacts).mkdir(parents=True, exist_ok=True)
                                 page.screenshot(path=str(Path(artifacts) / f"{mode}-{width}-initial.png"))
                             for selector in ("#subjectSelect", "#grainSelect button:not(:disabled)", "#periodSelect"):
                                 frame.locator(selector).first.focus()
-                                self.assertTrue(frame.evaluate("""() => {const a=document.activeElement.getBoundingClientRect(),b=document.querySelector('.topbar-end').getBoundingClientRect();return a.left>=b.left-.5 && a.right<=b.right+.5 && a.top>=0 && a.bottom<=64}"""), selector)
+                                self.assertTrue(frame.evaluate("""strip => {const a=document.activeElement.getBoundingClientRect(),b=document.querySelector(strip).getBoundingClientRect();return a.left>=b.left-.5 && a.right<=b.right+.5 && a.top>=0 && a.bottom<=64}""", toolbar), selector)
                             buttons = frame.locator("[data-quick-generation]")
                             buttons.first.focus()
                             for index in range(len(names)):
-                                focused = frame.evaluate("""() => {const button=document.activeElement,strip=document.querySelector('.quick-generation-filter'),a=button.getBoundingClientRect(),b=strip.getBoundingClientRect();return {id:button.dataset.quickGeneration,visible:a.left>=b.left-.5 && a.right<=b.right+.5 && a.top>=0 && a.bottom<=64,height:a.height}}""")
+                                focused = frame.evaluate("""selector => {const button=document.activeElement,strip=document.querySelector(selector),a=button.getBoundingClientRect(),b=strip.getBoundingClientRect();return {id:button.dataset.quickGeneration,visible:a.left>=b.left-.5 && a.right<=b.right+.5 && a.top>=0 && a.bottom<=64,height:a.height}}""", shortcuts)
                                 self.assertTrue(focused["visible"], focused)
                                 self.assertEqual(focused["height"], 24)
                                 if index + 1 < len(names):
@@ -117,8 +132,8 @@ class DashboardTemplateTests(unittest.TestCase):
                                 buttons.first.focus()
                                 buttons.first.tap()
                                 self.assertEqual(frame.locator("#subjectSelect").input_value(), buttons.first.get_attribute("data-quick-generation"))
-                            frame.locator(".quick-generation-filter").evaluate("node => node.scrollLeft=node.scrollWidth")
-                            self.assertAlmostEqual(geometry()["lastQuickRight"], measured["quickRight"], delta=.5)
+                            frame.locator(shortcuts).evaluate("node => node.scrollLeft=node.scrollWidth")
+                            self.assertAlmostEqual(geometry()["lastQuickRight"], width - inset, delta=.5)
                             self.assertEqual(geometry()["bottom"], 121)
                             self.assertFalse(errors, errors)
                             results.append({"mode": mode, **measured})
