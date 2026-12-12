@@ -39,7 +39,9 @@
   --radius:20px;
   --radius-sm:10px;
   --control-height:36px;
-  --control-line:#8490a2;
+  --control-line:#d8dee8;
+  --control-line-hover:#b7c4d8;
+  --segment-line:var(--line);
   --control-radius:12px;
 }
 
@@ -128,6 +130,14 @@ button {
   outline-offset:3px;
 }
 
+@media (prefers-contrast:more) {
+  :root {
+    --control-line:#8490a2;
+    --control-line-hover:var(--muted);
+    --segment-line:var(--control-line);
+  }
+}
+
 /* Full-size form controls share a baseline. Keep tabs, chips and table tools compact. */
 @media (max-width:640px) {
   :root {--control-height:44px}
@@ -167,8 +177,9 @@ button {
 .hourly-toolbar select:enabled:hover,
 #trendAnnotationForm :is(input,select):enabled:hover,
 .raw-file-picker select:enabled:hover,
-.raw-toolbar :is(select,input[type=search]):enabled:hover {
-  border-color:var(--primary);
+.raw-toolbar :is(select,input[type=search]):enabled:hover,
+.raw-freeze-toggle:hover {
+  border-color:var(--control-line-hover);
 }
 
 /* Header & Topbar Filters */
@@ -340,9 +351,9 @@ button {
   min-width:0;
   height:var(--control-height);
   padding:2px;
-  border:1px solid var(--control-line);
+  border:1px solid var(--segment-line);
   border-radius:var(--control-radius);
-  background:var(--card);
+  background:#f6f8fb;
 }
 
 .topbar .segments button {
@@ -350,17 +361,19 @@ button {
   min-width:0;
   padding:0 6px;
   border:0;
-  border-radius:5px;
+  border-radius:8px;
   background:transparent;
   color:var(--ink);
   font-size:var(--font-body);
   font-weight:600;
 }
 
-.topbar .segments button:enabled:hover,
+.topbar .segments button:enabled:hover {color:var(--primary-strong)}
+
 .topbar .segments button.active {
-  background:var(--primary-soft);
+  background:var(--card);
   color:var(--primary-strong);
+  box-shadow:0 1px 3px rgba(11,13,23,.12);
 }
 
 .topbar .segments button:disabled {
@@ -800,7 +813,7 @@ button {
 .panel-source:hover {
   background:var(--primary-soft);
   color:var(--primary-strong);
-  border-color:var(--primary);
+  border-color:var(--control-line-hover);
 }
 
 .panel-source svg {
@@ -1666,7 +1679,7 @@ button {
 }
 
 .combo-controls button:hover {
-  border-color:var(--primary);
+  border-color:var(--control-line-hover);
   background:var(--primary-soft);
   color:var(--primary-strong);
 }
@@ -2372,12 +2385,14 @@ button {
 .trend-annotation-tooltip dl {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 18px;margin:6px 0 0;white-space:normal}
 .trend-annotation-tooltip dd {margin:0;text-align:right;font-variant-numeric:tabular-nums}
 
-.trend-annotation-button:hover,
+.trend-annotation-button:enabled:hover:not(.primary),
 .trend-annotation-button[aria-expanded="true"] {
-  border-color:var(--primary);
+  border-color:var(--control-line-hover);
   background:var(--primary-soft);
   color:var(--primary-strong);
 }
+
+.trend-annotation-button[aria-expanded="true"] {border-color:var(--primary)}
 
 .trend-annotation-button:focus-visible {outline:2px solid var(--primary);outline-offset:2px}
 .trend-annotation-button.primary {background:var(--primary);border-color:var(--primary);color:#fff}
@@ -2598,7 +2613,7 @@ button {
 .export-button.secondary:hover:not(:disabled) {
   color:var(--primary-strong);
   background:var(--primary-soft);
-  border-color:var(--primary);
+  border-color:var(--control-line-hover);
 }
 
 .raw-toolbar button:focus-visible,
