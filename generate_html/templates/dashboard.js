@@ -841,6 +841,16 @@
     bindChannelPanels();
     bindSkuHeatmaps();
     bindTrendAnnotations(page.sections);
+    if (moduleId === "overview" && page.briefs) {
+      const catalog = DATA, {grain, period} = state;
+      window.OverviewBrief?.bind({
+        reports: page.briefs, subject: subject().name, grain,
+        batch: catalog.dataset_id || "离线 " + String(catalog.meta.generated_at).replace("T", " "),
+        isCurrent: () => catalog === DATA && revision === pageRevision && subjectId === state.subject &&
+          moduleId === state.module && grain === state.grain && period === state.period,
+        jump: source => { rememberReadingPosition(); jumpToSource(source); }, toast: showToast
+      });
+    }
     window.MixComparison?.bind({
       subjects: DATA.subjects, subject: subject(), moduleId, grain: state.grain, period: state.period,
       getDashboard, jumpToSource, esc, fmt

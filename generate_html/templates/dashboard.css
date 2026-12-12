@@ -3221,3 +3221,34 @@ button {
   .mix-days table {min-width:490px}
   .mix-links strong {width:100%;text-align:left}
 }
+
+/* 订单总览 · 经营指标趋势 */
+.panel[data-section-kind="history_table"]:has(.order-brief) {max-height:none}
+.order-brief+.history-wrap .table-wrap {max-height:380px;overflow:auto}
+.order-brief {container-type:inline-size;margin-bottom:18px;color:var(--ink)}
+.brief-tools {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.brief-tools h3 {margin:0;font-size:var(--font-section)}
+.brief-tools>span {color:var(--muted);font-size:var(--font-caption)}
+.brief-modes {margin-left:auto;display:flex;align-items:center;gap:3px;background:#f2f5f9;border-radius:10px;padding:3px}
+.brief-modes button {padding:6px 12px;border:0;background:transparent;border-radius:8px;color:var(--muted);font:inherit;font-size:var(--font-caption);font-weight:600;cursor:pointer}
+.brief-modes button[aria-pressed=true] {background:var(--card);color:var(--primary);box-shadow:0 1px 3px #15224418}
+.brief-copy {color:var(--primary)}
+.brief-preview {padding:14px 16px;border-radius:10px;background:#f6f8fc;font-size:var(--font-body);line-height:1.75;font-variant-numeric:tabular-nums}
+.brief-preview p {margin:0}
+.brief-preview p:first-child {font-weight:700}
+.brief-preview p:nth-child(2) {color:var(--muted);font-size:var(--font-caption);margin-bottom:8px}
+.brief-preview p:nth-child(5) {margin-top:6px}
+.brief-preview button {font:inherit;color:inherit;text-align:left;border:0;background:none;padding:0;user-select:text;cursor:pointer;overflow-wrap:anywhere;max-width:100%}
+.brief-preview button:hover,.brief-preview button[aria-expanded=true] {color:var(--primary);text-decoration:underline;text-underline-offset:3px}
+.brief-proof:not([hidden]) {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 2px 0;font-size:var(--font-caption)}
+.brief-proof>div {flex-basis:100%;line-height:1.6}
+.brief-proof button {white-space:normal;max-width:100%;height:auto}
+@container (max-width:640px) {
+  .brief-tools {gap:8px}
+  .brief-tools>span {flex:1 1 55%}
+  .brief-modes {margin-left:0}
+  .brief-modes button {padding:8px}
+  .brief-copy {margin-left:auto}
+  .brief-preview {padding:10px 12px}
+  .brief-preview p+p {margin-top:5px}
+}

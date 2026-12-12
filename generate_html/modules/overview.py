@@ -93,9 +93,8 @@ def _rolling_comparison(series, metric, windows, length):
             "direction": "up" if delta > 0 else "down" if delta < 0 else "flat"}
 
 
-def _group_model_series(store: WorkbookStore, grain: str, *, numeric_only=False) -> dict[str, dict[str, dict]]:
-    """读取鸿蒙智行下各车型最新年款的同期留存大定、交车锁单序列。"""
-    names = {
+def _detail_model_names(store):
+    return {
         subject_name
         for _, sheet_name in store.all_sheet_names()
         if "图表" not in sheet_name
@@ -103,6 +102,11 @@ def _group_model_series(store: WorkbookStore, grain: str, *, numeric_only=False)
         and subject_type(subject_name) == "generation"
         and not is_aggregate_generation(subject_name)
     }
+
+
+def _group_model_series(store: WorkbookStore, grain: str, *, numeric_only=False) -> dict[str, dict[str, dict]]:
+    """读取鸿蒙智行下各车型最新年款的同期留存大定、交车锁单序列。"""
+    names = _detail_model_names(store)
 
     def sort_key(name: str) -> tuple[int, str]:
         brand = subject_parent(name, "generation")
@@ -408,6 +412,29 @@ def _history_rows(metrics_by_period: dict[str, dict], comparisons=None) -> list[
     return rows
 
 
+def _lock_child_names(store, subject, grain):
+    names: set[str] = set()
+    # Only lock-order workbooks define the child set for this chart. Discovering
+    # generations from unrelated files made one missing lock sheet hide the
+    # entire brand chart, even when every available lock source was complete.
+    for item in store.find_all("锁单选配比例"):
+        for sheet_name in item.workbook.sheetnames:
+            if "图表" in sheet_name or grain_from_sheet(sheet_name) != grain:
+                continue
+            subj = sheet_subject(sheet_name)
+            if not subj or is_aggregate_generation(subj):
+                continue
+            if subject.type == "group" and subj in BRAND_ORDER:
+                names.add(subj)
+            elif subject.type == "brand" and subject_type(subj) == "generation" and subject_parent(subj, "generation") == subject.name:
+                names.add(subj)
+    if subject.type == "group":
+        ordered = [name for name in BRAND_ORDER if name in names] + sorted(names - set(BRAND_ORDER))
+    else:
+        ordered = sorted(names)
+    return ordered
+
+
 def _lock_share_rows(
     store: WorkbookStore,
     subject: Subject,
@@ -418,25 +445,7 @@ def _lock_share_rows(
 ) -> tuple[str, list[dict]] | tuple[None, None]:
     """按主体层级聚合交车锁单占比：集团->品牌，品牌->代际，代际->版本。"""
     if subject.type in ("group", "brand"):
-        names: set[str] = set()
-        # Only lock-order workbooks define the child set for this chart. Discovering
-        # generations from unrelated files made one missing lock sheet hide the
-        # entire brand chart, even when every available lock source was complete.
-        for item in store.find_all("锁单选配比例"):
-            for sheet_name in item.workbook.sheetnames:
-                if "图表" in sheet_name or grain_from_sheet(sheet_name) != grain:
-                    continue
-                subj = sheet_subject(sheet_name)
-                if not subj or is_aggregate_generation(subj):
-                    continue
-                if subject.type == "group" and subj in BRAND_ORDER:
-                    names.add(subj)
-                elif subject.type == "brand" and subject_type(subj) == "generation" and subject_parent(subj, "generation") == subject.name:
-                    names.add(subj)
-        if subject.type == "group":
-            ordered = [name for name in BRAND_ORDER if name in names] + sorted(names - set(BRAND_ORDER))
-        else:
-            ordered = sorted(names)
+        ordered = _lock_child_names(store, subject, grain)
         rows = []
         missing_sources: list[str] = []
         for name in ordered:
@@ -557,6 +566,127 @@ def _log_lock_share_issues(
         )
 
 
+_BRIEF_METRICS = {"留存大定": "大定选配比例", "交车锁单": "锁单选配比例"}
+
+
+def _brief_windows(period, grain, cutoff, today):
+    """Anchor all reports to closed days at or before the selected period end."""
+    start = _calendar_start(period, grain)
+    if not cutoff or not start or start > today:
+        return {}
+    length = {"day": 1, "week": 7, "month": monthrange(start.year, start.month)[1]}[grain]
+    end = min(start + timedelta(days=length - 1), cutoff, today - timedelta(days=1))
+    if end < min(start, today - timedelta(days=1)):
+        return {}
+    sunday = end - timedelta(days=(end.weekday() + 1) % 7)
+    windows = {"day": (end, 1), "week": (sunday, 7)}
+    if end != sunday:
+        windows["wtd"] = (end, end.weekday() + 1)
+    return windows
+
+
+def _brief_count(series, metric, days):
+    # Only a missing column *within* a confirmed sparse export can be zero.
+    values = [_ranking_value(series, metric, day) for day in days]
+    if not all(isinstance(v, (float, int)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
+               for v in values):
+        return None
+    return sum(values)
+
+
+def _brief_report(end, length, daily, models, children, sources):
+    days = tuple((end - timedelta(days=i)).isoformat() for i in reversed(range(length)))
+    base = tuple((end - timedelta(days=7 + i)).isoformat() for i in reversed(range(length)))
+
+    def pair(series, metric):
+        return {key: _brief_count(series, metric, dates) for key, dates in (("current", days), ("previous", base))}
+
+    totals = []
+    for metric in _BRIEF_METRICS:
+        total = {"metric": metric, **pair(daily, metric), "sources": sources["subject"][metric]}
+        comparable = {}
+        if total["current"] is not None and total["previous"] is not None:
+            for name, series in models.items():
+                counts = pair(series, metric)
+                if None in counts.values() or not any(counts.values()):
+                    continue
+                match = MODEL_YEAR_PATTERN.search(name)
+                key = compact_text(MODEL_YEAR_PATTERN.sub("", name, count=1)).casefold() if match else name
+                year = int(match.group()[:4]) if match else 0
+                if key not in comparable or year > comparable[key][0]:
+                    comparable[key] = year, {"name": name, **counts, "delta": counts["current"] - counts["previous"],
+                                             "sources": sources["models"][name][metric]}
+        changes = sorted((row for _, row in comparable.values()), key=lambda row: (-abs(row["delta"]), row["name"]))
+        rises = [row for row in changes if row["delta"] > 0]
+        drops = [row for row in changes if row["delta"] < 0]
+        total["changes"] = rises[:2] + drops[:2]
+        totals.append(total)
+
+    # Same denominator as the overview donut, before redistributing display counts.
+    # Compute shares from the two sums, never from an average of daily percentages.
+    shares = []
+    if children and all(totals[1][key] is not None for key in ("current", "previous")):
+        rows = [{"name": name, **pair(series, "交车锁单")} for name, series in children.items()]
+        if all(row[key] is not None for row in rows for key in ("current", "previous")):
+            current = sum(row["current"] for row in rows)
+            previous = sum(row["previous"] for row in rows)
+            if current and previous:
+                for row in rows:
+                    delta = row["current"] / current - row["previous"] / previous
+                    if delta:
+                        shares.append({**row, "current_base": current, "previous_base": previous,
+                                       "delta": delta * 100, "sources": sources["children"]})
+                shares.sort(key=lambda item: -abs(item["delta"]))
+    return {"start": days[0], "end": days[-1], "base_start": base[0], "base_end": base[-1],
+            "totals": totals, "shares": shares[:2]}
+
+
+def _overview_briefings(store, subject, daily, cutoff, today, grains, rolling_models):
+    """Build each distinct window once. The dashboard packer shares repeated report objects."""
+    if not cutoff:
+        return {}
+    children = _lock_child_names(store, subject, "day") if subject.type in ("group", "brand") else []
+    if subject.type in ("group", "brand"):
+        # Each metric can have different available detail sheets. Resolve the latest
+        # comparable year inside the report window, never from a future launch.
+        models = {name: rolling_models.get(name, {}) for name in sorted(_detail_model_names(store))
+                  if not aggregate_members(name) and
+                  (subject.type == "group" or subject_parent(name, "generation") == subject.name)}
+    else:
+        models = {name: {} for name in aggregate_members(subject.name)}
+
+    def read(name, metric, series):
+        found = store.find_subject_sheet(_BRIEF_METRICS[metric], name, "day")
+        if not found:
+            return []
+        if metric not in series:
+            _daily_comparison_source(found, (metric,), series)
+        ref = SourceRef(found[0].path.name, found[1].title, name + " · " + metric)
+        return [{**s.to_dict(), "physical_source": True} for s in store.expand_sources([ref])]
+
+    # A legacy project-code total mixed with its members makes the chart base ambiguous.
+    if any(aggregate_members(name) for name in children):
+        children = []
+    child_series = {name: models.get(name, {}) for name in children}
+    sources = {
+        "subject": {m: read(subject.name, m, daily) for m in _BRIEF_METRICS},
+        "models": {name: {m: read(name, m, series) for m in _BRIEF_METRICS} for name, series in models.items()},
+        "children": [ref for name, series in child_series.items() for ref in read(name, "交车锁单", series)],
+    }
+    cache, result = {}, {}
+    for grain, data in grains.items():
+        for period in data["metrics_by_period"]:
+            reports = {}
+            for key, window in _brief_windows(period, grain, cutoff, today).items():
+                if window not in cache:
+                    cache[window] = _brief_report(*window, daily, models, child_series, sources)
+                report = cache[window]
+                if any(total["current"] is not None for total in report["totals"]):
+                    reports[key] = report
+            result[grain, period] = reports
+    return result
+
+
 class OverviewModule:
     id = "overview"
     label = "订单总览"
@@ -659,6 +789,7 @@ class OverviewModule:
 
         views = {}
         rolling_models = _group_model_series(store, "day", numeric_only=True) if subject.type == "group" else {}
+        briefs = _overview_briefings(store, subject, daily_series, cutoff, today, grains_data, rolling_models)
         for grain, gd in grains_data.items():
             periods = gd["periods"]
             lock_data = gd["lock"]
@@ -687,6 +818,7 @@ class OverviewModule:
                     channel_total,
                 )
                 pages[period] = {
+                    "briefs": briefs.get((grain, period), {}),
                     "kpis": [
                         *[kpi(label, value, "单", period, COLORS[index]) for index, (label, value) in enumerate(values)],
                     ],

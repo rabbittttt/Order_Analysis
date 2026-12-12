@@ -35,7 +35,7 @@ def b64gzip(text: str) -> str:
 
 
 def _dashboard_script(template_dir: Path) -> bytes:
-    return b"\n".join((template_dir / name).read_bytes() for name in ("mix_comparison.js", "dashboard.js"))
+    return b"\n".join((template_dir / name).read_bytes() for name in ("mix_comparison.js", "overview_brief.js", "dashboard.js"))
 
 
 def write_static_shell(main_manifest: dict, raw_blocks: dict, dashboard_blocks: dict,
@@ -96,7 +96,7 @@ def render_dynamic_shell(template_dir: Path, runtime: Path) -> str:
     html = html.replace('__BRAND_LOGO__', logo)
     if '__DASHBOARD_' in html:
         raise ValueError("Unresolved dynamic template placeholder")
-    build_hashes = {name: hashlib.sha256((template_dir / name).read_bytes()).hexdigest() for name in ("dashboard.html", "dashboard.css", "dashboard.js", "mix_comparison.js", "trend_annotations.js", "brand-logo.png")}
+    build_hashes = {name: hashlib.sha256((template_dir / name).read_bytes()).hexdigest() for name in ("dashboard.html", "dashboard.css", "dashboard.js", "mix_comparison.js", "overview_brief.js", "trend_annotations.js", "brand-logo.png")}
     _write_text_atomic(runtime / "web-build.json", json_text(build_hashes))
     _write_text_atomic(entry, html)
     return html
