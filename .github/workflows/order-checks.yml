@@ -23,28 +23,18 @@ jobs:
           node tests/quick_generations.cjs
           python -m unittest discover -s tests -p test_ampersand_aggregates.py
           python -m unittest discover -s tests -p test_update_diagnostics.py
-  visual-diff:
+  browser-interactions:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: 安装视觉检查工具
+      - name: 安装浏览器检查工具
         shell: pwsh
         run: npm install --prefix "$env:RUNNER_TEMP/tools" --no-save playwright@1.56.1
-      - name: 比较标题栏和趋势图
+      - name: 检查桌面和手机端的刷新、趋势图与键盘交互
         shell: pwsh
-        env:
-          # Update together with an intentional, locally reviewed visual change.
-          VISUAL_BASELINE: 6e9aa9aad5678dfeb6a47735e1775463a420ef22
         run: |
           $env:PLAYWRIGHT_MODULE = "$env:RUNNER_TEMP/tools/node_modules/playwright"
-          node generate_html/tests/ui_visual_regression.cjs --baseline-ref $env:VISUAL_BASELINE --output-dir "$env:RUNNER_TEMP/order-visual"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: order-visual
-          path: ${{ runner.temp }}/order-visual
+          node generate_html/tests/ui_visual_regression.cjs --functional

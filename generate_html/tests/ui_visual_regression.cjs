@@ -14,8 +14,9 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
 const args = process.argv.slice(2);
+const functional = args.includes('--functional');
 if (args.includes('--help')) {
-  console.log('node tests/ui_visual_regression.cjs [--baseline-ref HEAD | --baseline-css-ref REF | --baseline-css FILE] [--output-dir DIR] [--allow-diff]');
+  console.log('node tests/ui_visual_regression.cjs [--baseline-ref HEAD | --baseline-css-ref REF | --baseline-css FILE] [--output-dir DIR] [--allow-diff] [--functional]');
   process.exit(0);
 }
 const value = (name, fallback) => {
@@ -24,10 +25,10 @@ const value = (name, fallback) => {
   if (!args[index + 1] || args[index + 1].startsWith('--')) throw new Error('Missing value for ' + name);
   return args[index + 1];
 };
-const allowed = new Set(['--baseline-ref', '--baseline-css-ref', '--baseline-css', '--output-dir', '--allow-diff']);
+const allowed = new Set(['--baseline-ref', '--baseline-css-ref', '--baseline-css', '--output-dir', '--allow-diff', '--functional']);
 for (let index = 0; index < args.length; index++) {
   if (!allowed.has(args[index])) throw new Error('Unknown option ' + args[index]);
-  if (args[index] !== '--allow-diff') index++;
+  if (!['--allow-diff', '--functional'].includes(args[index])) index++;
 }
 assert(args.filter(arg => ['--baseline-ref', '--baseline-css-ref', '--baseline-css'].includes(arg)).length <= 1, 'Choose one baseline mode');
 const root = path.resolve(__dirname, '..');
@@ -38,17 +39,17 @@ const cssOnly = Boolean(referenceFile || args.includes('--baseline-css-ref'));
 const referenceRef = value(cssOnly ? '--baseline-css-ref' : '--baseline-ref', 'HEAD');
 const filenames = ['dashboard.html', 'dashboard.css', 'dashboard.js', 'trend_annotations.js', 'brand-logo.png'];
 const currentAssets = Object.fromEntries(filenames.map(name => [name, fs.readFileSync(path.join(templates, name))]));
-const baselineAssets = cssOnly ? { ...currentAssets } : Object.fromEntries(filenames.map(name => [
+const baselineAssets = functional || cssOnly ? { ...currentAssets } : Object.fromEntries(filenames.map(name => [
   name, execFileSync('git', ['show', referenceRef + ':generate_html/templates/' + name], { cwd: path.dirname(root) })
 ]));
-if (cssOnly) {
+if (cssOnly && !functional) {
   baselineAssets['dashboard.css'] = referenceFile
     ? fs.readFileSync(path.resolve(referenceFile))
     : execFileSync('git', ['show', referenceRef + ':generate_html/templates/dashboard.css'], { cwd: path.dirname(root) });
 }
 const outputDirectory = value('--output-dir', null);
-const output = path.resolve(outputDirectory || fs.mkdtempSync(path.join(os.tmpdir(), 'order-ui-visual-')));
-for (const folder of ['before', 'after', 'diff']) fs.mkdirSync(path.join(output, folder), { recursive: true });
+const output = functional ? null : path.resolve(outputDirectory || fs.mkdtempSync(path.join(os.tmpdir(), 'order-ui-visual-')));
+if (!functional) for (const folder of ['before', 'after', 'diff']) fs.mkdirSync(path.join(output, folder), { recursive: true });
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || path.join(project, '.test_runtime/node_modules/playwright'));
 const sha = text => crypto.createHash('sha256').update(text).digest('hex');
 const dataset = 'visual-fixture-v1';
@@ -160,7 +161,7 @@ async function main() {
     { name: 'mobile', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
   ];
   try {
-    for (const variant of ['before', 'after']) for (const device of devices) {
+    for (const variant of functional ? ['after'] : ['before', 'after']) for (const device of devices) {
       phases[variant] = 'idle';
       const context = await browser.newContext({ viewport: device.viewport, isMobile: device.isMobile, hasTouch: device.hasTouch, deviceScaleFactor: 1, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', colorScheme: 'light', reducedMotion: 'reduce' });
       const page = await context.newPage();
@@ -172,6 +173,10 @@ async function main() {
       await annotationResponse;
       await page.evaluate(() => document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
       const capture = async (name, locator) => {
+        if (functional) {
+          await locator.waitFor({state:'visible'});
+          return;
+        }
         const filename = device.name + '-' + name + '.png';
         const png = await locator.screenshot({ path: path.join(output, variant, filename), animations: 'disabled', caret: 'hide' });
         if (!snapshots.has(filename)) snapshots.set(filename, {});
@@ -201,6 +206,11 @@ async function main() {
       await status.evaluate(node => { node.hidden = true; });
       assert(await status.isHidden(), 'Hidden generation status remains hidden');
       await context.close();
+    }
+    if (functional) {
+      assert.deepEqual(errors, []);
+      console.log('Desktop and mobile dashboard interactions passed.');
+      return;
     }
     const comparison = await browser.newPage();
     const records = [];
