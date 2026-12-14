@@ -147,6 +147,11 @@ class MultiSourceTests(unittest.TestCase):
         subject = Subject("m9", MODEL, "generation", "问界")
         original = OrderMixModule().build(self.store([book]), subject)
         duplicate = OrderMixModule().build(self.store([book, book]), subject)
+        # Identical workbooks contribute the same figures but both physical
+        # sources must be traceable, including on a reused dashboard.
+        first, = original.views["day"]["mix_facts"]["sources"]
+        self.assertEqual(first["file"], "大定选配比例分析2021.xlsx")
+        original.views["day"]["mix_facts"]["sources"].append({**first, "file": "大定选配比例分析2022.xlsx"})
         self.assertEqual(duplicate.views, original.views)
         self.assertEqual(duplicate.views["day"]["periods"], ["2026-01-01", "2026-01-02"])
 

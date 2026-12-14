@@ -59,6 +59,38 @@ class DynamicOutputTests(TestCase):
                     render_dynamic_dashboard(self.manifest(), TEMPLATES, output)
             self.assertEqual(pointer.read_bytes(), previous)
 
+    def test_reuse_only_verified_unchanged_boards_and_repack_on_revision_change(self):
+        with TemporaryDirectory() as folder:
+            output = Path(folder) / "dashboard.html"
+            runtime = output.parent / "runtime"
+            data = self.manifest()
+            data["source_signature"] = {"directory": folder, "files": [], "calculation_revision": "v1"}
+            boards = data["dashboards"]
+            boards["group|sku"] = {"count": 0}
+
+            def publish(expected):
+                with patch("core.renderer.pack_dashboard", wraps=pack_dashboard) as pack:
+                    render_dynamic_dashboard(data, TEMPLATES, output)
+                self.assertEqual([call.args[0] for call in pack.call_args_list], expected)
+                version = json.loads((runtime / "current.json").read_bytes())["dataset_id"]
+                paths = {}
+                for key, board in boards.items():
+                    filename = hashlib.sha256(key.encode()).hexdigest() + ".json.gz"
+                    paths[key] = runtime / "datasets" / version / "boards" / filename
+                    self.assertEqual(json.loads(gzip.decompress(paths[key].read_bytes())), pack_dashboard(board))
+                return paths
+
+            original = publish(list(boards.values()))
+            boards["group|sku"]["count"] = 1
+            latest = publish([boards["group|sku"]])
+            latest["group|overview"].write_bytes(b"corrupt")
+            self.assertTrue(gzip.decompress(original["group|overview"].read_bytes()))
+            latest = publish([boards["group|overview"]])
+            data["source_signature"]["calculation_revision"] = "v2"
+            latest = publish(list(boards.values()))
+            (latest["group|overview"].parents[1] / "board-hashes.json").write_bytes(b"bad index")
+            publish(list(boards.values()))
+
     def test_release_excludes_data_and_ignores_old_runtime(self):
         from package_release import package
         with TemporaryDirectory() as folder:

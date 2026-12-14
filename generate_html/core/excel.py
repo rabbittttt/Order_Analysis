@@ -8,6 +8,8 @@ import json
 import math
 import os
 import tempfile
+import zlib
+from time import perf_counter
 from itertools import groupby
 import re
 import weakref
@@ -19,7 +21,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from types import SimpleNamespace
 
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook, load_workbook, __version__ as openpyxl_version
 from openpyxl.styles.numbers import is_date_format
 
 from core.data_paths import order_workbooks
@@ -112,8 +114,7 @@ def cell_number(cell: Any, rate: bool = False, default: float = 0.0) -> float:
     if isinstance(cell.value, str):
         text = clean_text(cell.value)
         return value / 100 if "%" not in text and "％" not in text and abs(value) > 1.5 else value
-    number_format = clean_text(getattr(cell, "number_format", ""))
-    if "%" not in number_format and abs(value) > 1.5:
+    if abs(value) > 1.5 and "%" not in clean_text(getattr(cell, "number_format", "")):
         return value / 100
     return value
 
@@ -199,18 +200,26 @@ def grain_from_sheet(name: str) -> str | None:
 _DATA_CACHE_VERSION = 3
 
 
-def load_data_workbook(path: Path, cache_dir: Path | None = None):
+def load_data_workbook(path: Path, cache_dir: Path | None = None, *, by_content=False):
     """Return cached values/formats without retaining drawings/decorative styles.
 
-    Cache is derived JSON (not executable pickle), keyed by the exact source
-    identity, nanosecond timestamps and size. A failed cache is always optional.
+    Dynamic builds get a new input path every time. Keep one entry per filename
+    and validate the actual XLSX bytes, not the temporary copy's timestamps.
     """
     path = Path(path)
     stat = path.stat()
     signature = [_DATA_CACHE_VERSION, str(path.resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
     cache = None
     if cache_dir is not None:
-        cache = Path(cache_dir) / (hashlib.sha256(str(path.resolve()).encode()).hexdigest() + ".jsonl.gz")
+        key = str(path.resolve())
+        if by_content:
+            key = path.name
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            signature = [_DATA_CACHE_VERSION, openpyxl_version, key, digest.hexdigest()]
+        cache = Path(cache_dir) / (hashlib.sha256(key.encode()).hexdigest() + ".jsonl.gz")
 
     def decode(value, kind):
         if kind == "datetime":
@@ -244,10 +253,12 @@ def load_data_workbook(path: Path, cache_dir: Path | None = None):
                 for col, value, kind, data_type, number_format in row[2]:
                     cell = sheet.cell(row[1], col, decode(value, kind))
                     cell.data_type = data_type
-                    cell.number_format = number_format
+                    if number_format != cell.number_format:
+                        cell.number_format = number_format
             else:
                 raise ValueError("invalid workbook cache")
-        if not result.worksheets or not complete:
+        # Read through EOF to verify the gzip trailer/CRC before using any rows.
+        if not result.worksheets or not complete or stream.read(1):
             raise ValueError("incomplete workbook cache")
         return result
 
@@ -257,8 +268,9 @@ def load_data_workbook(path: Path, cache_dir: Path | None = None):
                 with gzip.open(cache, "rt", encoding="utf-8") as stream:
                     result = restore(stream)
                 LOGGER.debug("Excel解析缓存命中: %s", path.name)
+                result._order_cache_hit = True
                 return result
-        except (OSError, EOFError, ValueError, TypeError, IndexError, KeyError):
+        except (OSError, EOFError, zlib.error, ValueError, TypeError, IndexError, KeyError, OverflowError):
             LOGGER.debug("Excel解析缓存失效，重新读取: %s", path.name)
 
     # The normal reader applies Excel merged-cell semantics. Read-only mode
@@ -316,7 +328,9 @@ def load_data_workbook(path: Path, cache_dir: Path | None = None):
                         continue
                     dest = sheet.cell(row_number, column, value)
                     dest.data_type = cell.data_type
-                    dest.number_format = cell.number_format
+                    number_format = cell.number_format
+                    if number_format != dest.number_format:
+                        dest.number_format = number_format
                     if entries is None:
                         continue
                     kind = ""
@@ -328,7 +342,7 @@ def load_data_workbook(path: Path, cache_dir: Path | None = None):
                         value, kind = value.isoformat(), "time"
                     elif isinstance(value, timedelta):
                         value, kind = value.total_seconds(), "timedelta"
-                    entries.append([column, value, kind, cell.data_type, cell.number_format])
+                    entries.append([column, value, kind, cell.data_type, number_format])
                 if entries:
                     write(["row", row_number, entries])
         write(["end"])
@@ -1325,9 +1339,10 @@ class WorkbookItem:
 
 
 class WorkbookStore:
-    def __init__(self, input_dir: Path, *, cache_dir: Path | None = None):
+    def __init__(self, input_dir: Path, *, cache_dir: Path | None = None, cache_by_content=False):
         self.input_dir = input_dir
         self.cache_dir = cache_dir
+        self.cache_by_content = cache_by_content
         self.items: list[WorkbookItem] = []
         self.raw_only_items: list[WorkbookItem] = []
         self.chart_assets: dict[str, str] = {}
@@ -1355,17 +1370,25 @@ class WorkbookStore:
         paths = [path for path in order_workbooks(self.input_dir) if path.name not in excluded]
         if not paths:
             LOGGER.warning("输入目录中没有找到 .xlsx 文件: %s", self.input_dir)
+        hits = 0
         for path in paths:
             try:
-                workbook = (load_data_workbook(path, self.cache_dir)
+                started = perf_counter()
+                workbook = (load_data_workbook(path, self.cache_dir, by_content=self.cache_by_content)
                             if data_only_view else load_workbook(path, data_only=True, read_only=False))
                 items = self.raw_only_items if path.name.casefold() in raw_only else self.items
                 items.append(WorkbookItem(path=path, workbook=workbook))
+                if self.cache_by_content and data_only_view:
+                    hit = getattr(workbook, "_order_cache_hit", False)
+                    hits += int(hit)
+                    LOGGER.info("Excel%s %.2fs | %s", "缓存恢复" if hit else "解析", perf_counter() - started, path.name)
                 LOGGER.debug("已读取 Excel: %s（%d 个 Sheet）", path.name, len(workbook.sheetnames))
             except Exception as exc:
                 message = f"Excel读取失败: {path.name}: {exc}"
                 self.load_errors.append(message)
                 LOGGER.exception(message)
+        if self.cache_by_content and data_only_view:
+            LOGGER.info("Excel解析缓存命中 %d/%d", hits, len(paths))
 
     def close(self) -> None:
         for item in (*self.items, *self.raw_only_items):
@@ -1798,14 +1821,14 @@ _METRIC_SHEET_CACHE = weakref.WeakKeyDictionary()
 
 
 def parse_metric_sheet(sheet: Any, *, numeric_metrics_only: bool = False,
-                       strict_options: bool = False) -> dict[str, dict[str, Any]]:
+                       strict_options: bool = False, include_structures: bool = True) -> dict[str, dict[str, Any]]:
     """Parse one metric sheet once per build.
 
     Dashboard modules only read the returned structure.  Caching by Worksheet
     identity avoids reparsing the same order/lock sheet for every subject and
     every period while allowing closed workbooks to be garbage-collected.
     """
-    cache_key = (numeric_metrics_only, strict_options)
+    cache_key = (numeric_metrics_only, strict_options, include_structures)
     cached = _METRIC_SHEET_CACHE.get(sheet, {}).get(cache_key)
     if cached is not None:
         return cached
@@ -1830,6 +1853,8 @@ def parse_metric_sheet(sheet: Any, *, numeric_metrics_only: bool = False,
         if stat:
             current_stat = stat
         if not current_metric or not category:
+            continue
+        if not include_structures and (current_stat != "数量" or category != "数量"):
             continue
         for offset, period in enumerate(headers, start=4):
             if period not in result:

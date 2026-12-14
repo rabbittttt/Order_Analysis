@@ -21,7 +21,10 @@ MODEL_YEAR_PATTERN = re.compile(r"20\d{2}\s*款")
 
 
 def _metric_value(metrics: dict, *names: str, default: float | None = 0) -> float | None:
-    return next((metrics[name] for name in names if name in metrics), default)
+    for name in names:
+        if name in metrics:
+            return metrics[name]
+    return default
 
 
 def _comparable_ranking_counts(current, previous):
@@ -51,7 +54,7 @@ def _daily_comparison_source(found, metrics, series):
     if not found:
         return None
     _, sheet = found
-    rows = parse_metric_sheet(sheet, numeric_metrics_only=True)
+    rows = parse_metric_sheet(sheet, numeric_metrics_only=True, include_structures=False)
     ends = []
     for source, original in getattr(sheet, "_source_matches", [found]):
         span = _source_date_range(source)
@@ -132,8 +135,8 @@ def _group_model_series(store: WorkbookStore, grain: str, *, numeric_only=False)
             if int(match.group()[:4]) < latest_years[model_key]:
                 continue
         series[name] = {
-            "留存大定": parse_metric_sheet(order_sheet, numeric_metrics_only=numeric_only),
-            "交车锁单": parse_metric_sheet(lock_sheet, numeric_metrics_only=numeric_only),
+            "留存大定": parse_metric_sheet(order_sheet, numeric_metrics_only=numeric_only, include_structures=not numeric_only),
+            "交车锁单": parse_metric_sheet(lock_sheet, numeric_metrics_only=numeric_only, include_structures=not numeric_only),
         }
     if grain == "day":
         names_by_key = {compact_text(name): name for name in series}
@@ -435,6 +438,15 @@ def _lock_child_names(store, subject, grain):
     return ordered
 
 
+def _child_lock_series(store, subject, grain):
+    # Child membership and the underlying sheets are fixed for the whole grain.
+    series = {}
+    for name in _lock_child_names(store, subject, grain):
+        found = store.find_subject_sheet("锁单选配比例", name, grain)
+        series[name] = parse_metric_sheet(found[1]) if found else None
+    return series
+
+
 def _lock_share_rows(
     store: WorkbookStore,
     subject: Subject,
@@ -442,18 +454,20 @@ def _lock_share_rows(
     period: str,
     issues: list[tuple[str, str, tuple[str, ...]]] | None = None,
     display_total: float | None = None,
+    *,
+    child_series=None,
+    lock_data=None,
 ) -> tuple[str, list[dict]] | tuple[None, None]:
     """按主体层级聚合交车锁单占比：集团->品牌，品牌->代际，代际->版本。"""
     if subject.type in ("group", "brand"):
-        ordered = _lock_child_names(store, subject, grain)
+        if child_series is None:
+            child_series = _child_lock_series(store, subject, grain)
         rows = []
         missing_sources: list[str] = []
-        for name in ordered:
-            found = store.find_subject_sheet("锁单选配比例", name, grain)
-            if not found:
+        for name, parsed in child_series.items():
+            if parsed is None:
                 missing_sources.append(name)
                 continue
-            parsed = parse_metric_sheet(found[1])
             # 锁单明细是稀疏周期表：某日/周/月没有卖出车辆时，该周期列可能完全不出现。
             # 只要主体Sheet存在，同期周期缺失就代表0，而不是数据缺失。
             count = parsed.get(period, {}).get("metrics", {}).get("交车锁单", 0)
@@ -492,10 +506,12 @@ def _lock_share_rows(
                 row["count"] = count
         title = "各品牌交车锁单占比" if subject.type == "group" else "各代际交车锁单占比"
         return title, rows
-    found = store.find_subject_sheet("锁单选配比例", subject.name, grain)
-    if not found:
-        return None, None
-    parsed = parse_metric_sheet(found[1])
+    if lock_data is None:
+        found = store.find_subject_sheet("锁单选配比例", subject.name, grain)
+        if not found:
+            return None, None
+        lock_data = parse_metric_sheet(found[1])
+    parsed = lock_data
     if period not in parsed:
         if issues is not None:
             issues.append(("version", period, ()))
@@ -796,7 +812,9 @@ class OverviewModule:
             model_series = (_group_model_series(store, "day") if grain == "day" and subject.type == "group" else rolling_models)
             pages = {}
             lock_share_issues: list[tuple[str, str, tuple[str, ...]]] = []
-            for period in periods:
+            child_series = (_child_lock_series(store, subject, grain)
+                            if subject.type in ("group", "brand") and gd["metrics_by_period"] else None)
+            for period_index, period in enumerate(periods):
                 if period not in gd["metrics_by_period"]:
                     pages[period] = {"kpis": [], "sections": list(gd["trend_sections"])}
                     continue
@@ -816,6 +834,8 @@ class OverviewModule:
                     period,
                     lock_share_issues,
                     channel_total,
+                    child_series=child_series,
+                    lock_data=lock_data,
                 )
                 pages[period] = {
                     "briefs": briefs.get((grain, period), {}),
@@ -836,12 +856,10 @@ class OverviewModule:
                         "donut", share_title, {"color": "blue", "rows": share_rows}, "交车锁单口径", "half", gd["lock_source"],
                     ))
                 if model_series and not any(marker in str(period) for marker in AGGREGATE_MARKERS):
-                    period_index = periods.index(period)
                     previous_period = next(
                         (
-                            candidate
-                            for candidate in reversed(periods[:period_index])
-                            if not any(marker in str(candidate) for marker in AGGREGATE_MARKERS)
+                            periods[i] for i in range(period_index - 1, -1, -1)
+                            if not any(marker in str(periods[i]) for marker in AGGREGATE_MARKERS)
                         ),
                         None,
                     )

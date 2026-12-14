@@ -278,8 +278,8 @@ def _build(input_dir, output_file, *, runtime_dir, source_signature, static, pub
         # Capture inputs and calculation rules together with the results for later reuse.
         from core.sync import source_signature as input_signature
         source_signature = input_signature(input_dir)
-    cache_dir = None if publish_only else output_file.parent / ".cache" / "excel"
-    store = WorkbookStore(input_dir, cache_dir=cache_dir)
+    cache_dir = runtime_dir / ".cache" / "excel" if publish_only else output_file.parent / ".cache" / "excel"
+    store = WorkbookStore(input_dir, cache_dir=cache_dir, cache_by_content=publish_only)
     stage_started = perf_counter()
     store.load(exclude_names={STAGE_SOURCE_NAME}, raw_only_names={SALES_SUMMARY},
                data_only_view=config.get("chart_render_mode") == "generated")

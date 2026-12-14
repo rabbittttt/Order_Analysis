@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import math
+import pickle
+import re
 import shutil
 import uuid
 from time import perf_counter
@@ -16,22 +19,24 @@ from core.web_shell import _write_text_atomic, b64gzip, gzip_text, render_dynami
 
 def pack_dashboard(board: dict[str, Any]) -> dict[str, Any]:
     """Encode shared containers once; do not merge distinct equal values."""
-    counts, scanned, active = {}, set(), set()
+    # One state per container: visiting, seen once, or shared. Scalar leaves
+    # (most of the cells in history tables) need no recursive counting.
+    counts = {}
     def count(value):
-        if not isinstance(value, (dict, list)):
-            return
         identity = id(value)
-        if identity in active:
+        state = counts.get(identity)
+        if state == 0:
             raise ValueError("Circular dashboard data")
-        counts[identity] = counts.get(identity, 0) + 1
-        if identity in scanned:
+        if state is not None:
+            counts[identity] = 2
             return
-        scanned.add(identity)
-        active.add(identity)
+        counts[identity] = 0
         for child in (value.values() if isinstance(value, dict) else value):
-            count(child)
-        active.remove(identity)
-    count(board)
+            if isinstance(child, (dict, list)):
+                count(child)
+        counts[identity] = 1
+    if isinstance(board, (dict, list)):
+        count(board)
     pool, indexes = [], {}
     def body(value):
         if isinstance(value, list):
@@ -110,6 +115,63 @@ def create_dynamic_snapshot(runtime: Path) -> Path:
     return snapshot
 
 
+def _previous_boards(runtime: Path, revision: str):
+    """Use only the last published batch. A missing/old index is a cache miss."""
+    try:
+        dataset = json.loads((runtime / "current.json").read_bytes())["dataset_id"]
+        if not re.fullmatch(r"[0-9a-f]{32}", dataset):
+            return None, {}
+        previous = runtime / "datasets" / dataset
+        index = json.loads((previous / "board-hashes.json").read_bytes())
+        if index["revision"] == revision and isinstance(index["boards"], dict):
+            return previous / "boards", index["boards"]
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return None, {}
+
+
+def _board_digest(board):
+    # Hash the freshly computed object graph, including shared references.
+    # Only the digest is persisted. No pickle is ever read or deserialized.
+    try:
+        return hashlib.sha256(pickle.dumps(board, protocol=5)).hexdigest()
+    except (pickle.PicklingError, TypeError, AttributeError, RecursionError):
+        return None
+
+
+def _write_boards(boards, runtime, snapshot, revision):
+    previous, hashes = _previous_boards(runtime, revision) if revision else (None, {})
+    index = {}
+    hits = 0
+    for key, board in boards.items():
+        name = hashlib.sha256(key.encode("utf-8")).hexdigest() + ".json.gz"
+        target = snapshot / "boards" / name
+        digest = _board_digest(board) if revision else None
+        entry = hashes.get(name)
+        if digest and isinstance(entry, list) and len(entry) == 2 and entry[0] == digest:
+            try:
+                data = (previous / name).read_bytes()
+            except OSError:
+                data = None
+            if data and hashlib.sha256(data).hexdigest() == entry[1]:
+                target.write_bytes(data)
+                index[name] = entry
+                hits += 1
+                continue
+        payload = json.dumps(pack_dashboard(board), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        data = gzip_text(payload)
+        target.write_bytes(data)
+        if digest:
+            index[name] = [digest, hashlib.sha256(data).hexdigest()]
+    if index:
+        try:
+            (snapshot / "board-hashes.json").write_text(
+                json.dumps({"revision": revision, "boards": index}), encoding="utf-8")
+        except OSError:
+            logging.getLogger(__name__).warning("看板复用索引未写入，下次将重新打包")
+    logging.getLogger(__name__).info("动态看板复用 %d/%d，重新打包 %d", hits, len(boards), len(boards) - hits)
+
+
 def render_dynamic_dashboard(manifest: dict[str, Any], template_dir: Path, output_file: Path, *,
                              runtime_dir: Path | None = None, snapshot: Path | None = None) -> None:
     """Publish an immutable dataset, then atomically switch the current pointer.
@@ -117,7 +179,6 @@ def render_dynamic_dashboard(manifest: dict[str, Any], template_dir: Path, outpu
     Runtime is private: only the HTTP service exposes selected data and assets.
     Older datasets remain available to pages which already pinned their version.
     """
-    import hashlib
     from urllib.parse import urlencode
 
     runtime = runtime_dir or output_file.parent / "runtime"
@@ -137,9 +198,8 @@ def render_dynamic_dashboard(manifest: dict[str, Any], template_dir: Path, outpu
 
     for directory in ("boards", "raw", "workbooks", "charts"):
         (snapshot / directory).mkdir(exist_ok=True)
-    for key, board in manifest.get("dashboards", {}).items():
-        name = hashlib.sha256(key.encode("utf-8")).hexdigest() + ".json.gz"
-        (snapshot / "boards" / name).write_bytes(gzip_text(json_text(pack_dashboard(board))))
+    signature = manifest.get("source_signature")
+    _write_boards(manifest.get("dashboards", {}), runtime, snapshot, (signature or {}).get("calculation_revision"))
     for key, value in manifest.get("raw_blocks", {}).items():
         file_id, sheet_id = key.split("|")
         if not file_id.isdigit() or (sheet_id != "xlsx" and not sheet_id.isdigit()):
@@ -165,7 +225,6 @@ def render_dynamic_dashboard(manifest: dict[str, Any], template_dir: Path, outpu
     html = render_dynamic_shell(template_dir, runtime)
     # Every data API checks the catalog before serving this batch. Write it
     # only after all batch files are complete, then select the batch last.
-    signature = manifest.get("source_signature")
     try:
         _write_text_atomic(snapshot / "catalog.json", json_text(catalog),
                            before_replace=(lambda: verify_sales_summary(signature)) if signature else None)
