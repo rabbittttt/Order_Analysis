@@ -91,6 +91,34 @@ process.stdout.write(text);
         self.assertIn("交车锁单 60 单，基期数据不完整", text)
         self.assertNotIn("%", text)
 
+    def test_pace_and_related_metrics_use_exact_daily_windows(self):
+        self.add("鸿蒙智行", [10] * 7 + [20, 8, 14], [4] * 10)
+        self.books["大定"]["鸿蒙智行by天"].append(["大定", "数量", "数量", *([25] * 10)])
+        self.books["锁单"]["鸿蒙智行by天"].append(["已交付", "数量", "数量", *([3] * 10)])
+        reports = self.reports()
+        order, lock = reports["wtd"]["totals"]
+        self.assertEqual(order["pace"], {"days": 3, "mean": 14, "peak": 20,
+                                        "peak_date": "2026-01-05", "higher_days": 2})
+        self.assertNotIn("peak", lock["pace"])
+        self.assertEqual(order["related"]["current"], 75)
+        self.assertEqual(lock["related"]["previous"], 9)
+        self.assertEqual(lock["related"]["sources"][0]["file"], "锁单选配比例分析.xlsx")
+        self.assertEqual(reports["day"]["totals"][0]["pace"],
+                         {"start": "2025-12-31", "end": "2026-01-06", "prior_mean": 78 / 7})
+        text = self.compose(reports)
+        self.assertIn("日均 14 单", text)
+        self.assertIn("大定 75 单", text)
+        self.assertIn("已交付 9 单", text)
+        self.assertIn("此前 7 天日均 11.14 单", self.compose(reports, "day"))
+
+    def test_missing_daily_values_do_not_create_averages_or_supplementary_zeroes(self):
+        self.add("鸿蒙智行", [3] * 8 + [None, 5], [2] * 10)
+        reports = self.reports()
+        for mode in ("day", "wtd"):
+            row = reports[mode]["totals"][0]
+            self.assertIsNone(row["pace"])
+            self.assertNotIn("related", row)
+
     def test_brand_models_by_units_each_direction_and_aggregate_exclusion(self):
         self.add("问界", [100] * 7 + [120] * 3, [50] * 7 + [60] * 3)
         for name, base, current in (("M5", 0, 5), ("M6", 200, 210), ("M7", 1, 2),
@@ -100,6 +128,7 @@ process.stdout.write(text);
         self.add("智界 S7 2026款", [1] * 7 + [500] * 3, [10] * 10)
         results = self.reports("问界", "brand")["wtd"]
         changes = results["totals"][0]["changes"]
+        self.assertEqual(results["totals"][0]["models"], {"count": 6, "up": 3, "down": 3})
         self.assertEqual([entry["delta"] for entry in changes], [30, 15, -30, -30])
         self.assertEqual([entry["name"].split()[1] for entry in changes], ["M6", "M5", "M8", "M9"])
         self.assertEqual(results["totals"][1]["changes"], [])

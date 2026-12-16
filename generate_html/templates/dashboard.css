@@ -3225,33 +3225,78 @@ button {
   .mix-table .mix-detail>td {padding:8px}
 }
 
-/* 订单总览 · 经营指标趋势 */
-.panel[data-section-kind="history_table"]:has(.order-brief) {max-height:none}
-.order-brief+.history-wrap .table-wrap {max-height:380px;overflow:auto}
-.order-brief {container-type:inline-size;margin-bottom:18px;color:var(--ink)}
-.brief-tools {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
-.brief-tools h3 {margin:0;font-size:var(--font-section)}
-.brief-tools>span {color:var(--muted);font-size:var(--font-caption)}
+/* 订单总览 · 经营摘要 */
+.order-brief,.brief-standalone {
+  container-type:inline-size;padding:16px 20px;background:var(--card);
+  border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-sm);
+}
+.order-brief {margin-bottom:16px;color:var(--ink)}
+.brief-tools {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.brief-tools h2 {margin:0;font-size:var(--font-section)}
+.brief-tools>span {display:flex;gap:2px 12px;flex-wrap:wrap;color:var(--muted);font-size:var(--font-caption)}
+.brief-tools>span span {white-space:nowrap}
 .brief-modes {margin-left:auto;display:flex;align-items:center;gap:3px;background:#f2f5f9;border-radius:10px;padding:3px}
 .brief-modes button {padding:6px 12px;border:0;background:transparent;border-radius:8px;color:var(--muted);font:inherit;font-size:var(--font-caption);font-weight:600;cursor:pointer}
 .brief-modes button[aria-pressed=true] {background:var(--card);color:var(--primary);box-shadow:0 1px 3px #15224418}
 .brief-copy {color:var(--primary)}
-.brief-preview {padding:14px 16px;border-radius:10px;background:#f6f8fc;font-size:var(--font-body);line-height:1.75;font-variant-numeric:tabular-nums}
-.brief-preview p {margin:0}
-.brief-preview p:first-child {font-weight:700}
-.brief-preview p:nth-child(2) {color:var(--muted);font-size:var(--font-caption);margin-bottom:8px}
-.brief-preview p:nth-child(5) {margin-top:6px}
-.brief-preview button {font:inherit;color:inherit;text-align:left;border:0;background:none;padding:0;user-select:text;cursor:pointer;overflow-wrap:anywhere;max-width:100%}
-.brief-preview button:hover,.brief-preview button[aria-expanded=true] {color:var(--primary);text-decoration:underline;text-underline-offset:3px}
-.brief-proof:not([hidden]) {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 2px 0;font-size:var(--font-caption)}
-.brief-proof>div {flex-basis:100%;line-height:1.6}
-.brief-proof button {white-space:normal;max-width:100%;height:auto}
-@container (max-width:640px) {
+.brief-preview {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 32px;font-size:var(--font-body);line-height:1.65}
+.brief-preview p {margin:0;min-width:0}
+.brief-column {color:var(--muted);min-width:0}
+.brief-column p:first-child {font-weight:700;color:var(--ink);margin-bottom:3px}
+.brief-column p:first-child button::before {
+  content:"";display:inline-block;vertical-align:-1px;width:4px;height:1em;border-radius:2px;margin-right:8px;background:var(--primary)
+}
+.brief-column+.brief-column p:first-child button::before {background:#198876}
+.brief-models {display:flex;gap:2px 16px;flex-wrap:wrap}
+.brief-column .brief-models {margin:4px 0;color:var(--ink);font-size:var(--font-caption)}
+.brief-models b {white-space:nowrap}
+.brief-up {color:var(--positive)}
+.brief-down {color:var(--negative)}
+.brief-shares {grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 24px;border-top:1px solid var(--line);padding-top:10px}
+.brief-preview button,.brief-comparison button {
+  font:inherit;color:inherit;text-align:left;border:0;background:none;padding:0;user-select:text;
+  cursor:pointer;overflow-wrap:anywhere;white-space:normal;max-width:100%;height:auto;
+}
+.brief-preview button:hover,.brief-preview button:focus-visible,.brief-comparison button:hover {
+  color:var(--primary);text-decoration:underline;text-underline-offset:3px;
+}
+.brief-comparison,.order-brief,.brief-target {scroll-margin-top:12px}
+.brief-comparison {font-size:var(--font-caption);outline:none;min-width:0}
+.brief-comparison-head {display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:6px}
+.brief-comparison button,.brief-comparison summary {color:var(--primary);cursor:pointer;flex-shrink:0}
+.brief-comparison small {display:block;color:var(--muted);font-size:inherit;margin-top:6px}
+.brief-comparison details {margin-top:6px;max-height:120px;overflow:auto}
+.brief-comparison details button {display:block;margin:4px 0}
+.brief-bar {display:grid;grid-template-columns:minmax(0, 17em) minmax(50px,1fr) auto;gap:12px;align-items:center;margin-top:4px}
+.brief-bar>div {height:8px;border-radius:4px;background:#e9eef6}
+.brief-bar i {display:block;height:100%;border-radius:inherit;background:#93a8cb}
+.brief-bar+.brief-bar i {background:var(--primary)}
+.brief-bar b {min-width:5em;text-align:right}
+.brief-standalone {margin-top:16px}
+.panel.brief-target {border-color:var(--primary);max-height:none}
+.brief-target>.brief-comparison {background:var(--surface-muted);border-radius:10px;padding:12px;margin-bottom:10px}
+.brief-target .trend-period-hit.brief-current {fill:rgba(32,96,235,.12);stroke:var(--primary)}
+.brief-target .trend-period-hit.brief-base {fill:rgba(103,125,161,.15)}
+.brief-target .brief-current:is(.pie-legend-row,tr)>* {background:var(--primary-soft)}
+.brief-target tr.brief-base>* {background:#edf0f6}
+.brief-target[data-section-kind="history_table"] .table-wrap {max-height:380px;overflow:auto}
+@container (max-width:760px) {
   .brief-tools {gap:8px}
-  .brief-tools>span {flex:1 1 55%}
+  .brief-tools>span {order:3;flex-basis:100%}
+  .brief-tools>span span:first-child {flex-basis:100%;font-weight:600}
   .brief-modes {margin-left:0}
   .brief-modes button {padding:8px}
   .brief-copy {margin-left:auto}
-  .brief-preview {padding:10px 12px}
-  .brief-preview p+p {margin-top:5px}
+  .brief-preview {grid-template-columns:1fr}
+  .brief-column+.brief-column {padding-top:10px;border-top:1px solid var(--line)}
+  .brief-preview p+p {margin-top:3px}
+}
+@media(max-width:760px) {
+  .order-brief,.brief-standalone {padding:12px;margin-bottom:10px}
+  .brief-comparison,.order-brief,.brief-target {scroll-margin-top:58px}
+  .brief-bar {gap:2px 10px;grid-template-columns:minmax(0,1fr) auto}
+  .brief-bar>span {grid-column:1/-1}
+  .brief-modes {order:2}
+  .brief-models {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 8px}
+  .brief-models button {line-height:1.7}
 }

@@ -7,7 +7,7 @@ window.OverviewBrief = (() => {
     ? "不足 0.01" : String(Number(Math.abs(value).toFixed(2)));
   const percent = ratio => decimal(ratio * 100) + "%";
   const direction = value => value > 0 ? "增加" : "减少";
-  const fragment = (text, evidence, sources) => ({text, evidence, sources});
+  const fragment = (text, evidence, sources, chart) => ({text, evidence, sources, chart});
 
   function describe(row) {
     const {metric, current, previous} = row;
@@ -21,39 +21,83 @@ window.OverviewBrief = (() => {
       (delta > 0 ? "增长" : "下降") + " " + percent(delta / previous) + "。";
   }
 
+  function paceText(row) {
+    const pace = row.pace;
+    if (!pace) return "";
+    if (pace.prior_mean != null) {
+      const diff = row.current - pace.prior_mean;
+      const comparison = diff === 0 ? "当日与均值持平" :
+        (diff > 0 ? "当日高出 " : "当日低于均值 ") + decimal(diff) + " 单";
+      return "此前 7 天日均 " + decimal(pace.prior_mean) + " 单，" + comparison + "。";
+    }
+    const parts = ["日均 " + decimal(pace.mean) + " 单"];
+    if (pace.peak_date) parts.push(pace.peak_date.slice(5) + " 达到峰值 " + pace.peak + " 单");
+    if (pace.higher_days != null) parts.push(pace.higher_days === 0 ? "各日均未超过上周同日" :
+      (pace.days === pace.higher_days ? "每天均" : "有 " + pace.higher_days + " 天") + "高于上周同日");
+    return parts.join("，") + "。";
+  }
+
   function compose(subject, mode, report, batch) {
     const period = span(report.start, report.end), base = span(report.base_start, report.base_end);
-    const refs = report.totals.flatMap(row => row.sources);
     const dates = "本期 " + period + "，基期 " + base;
-    const lines = [
-      [fragment(subject + labels[mode] + "（截至 " + report.end + "）", dates, refs)],
-      [fragment(dates + "。批次 " + batch + "。", "日表汇总 · " + subject + " · " + dates, refs)]
-    ];
+    const title = subject + labels[mode] + "（截至 " + report.end + "）";
     const quantity = n => n == null ? "数据不完整" : n + " 单";
-    const evidence = (name, row) => name + "　" + period + "　" + quantity(row.current) +
-      "　对比　" + base + "　" + quantity(row.previous);
-    for (const row of report.totals) {
-      lines.push([fragment(describe(row), evidence(row.metric, row), row.sources)]);
-    }
-    for (const row of report.totals) {
-      if (!row.changes.length) continue;
-      lines.push(row.changes.map((item, i) => {
+    const comparison = (row, metric, name, kind = "trend") => {
+      const label = (name || subject) + " · " + metric;
+      const evidence = label + "　" + period + "　" + quantity(row.current) +
+        "　对比　" + base + "　" + quantity(row.previous);
+      const chart = {kind, name, metric, label, bars: [[base, row.previous], [period, row.current]]};
+      return fragment(describe(row), evidence, row.sources, chart);
+    };
+    const groups = report.totals.map(row => {
+      const main = comparison(row, row.metric);
+      const lines = [[main]];
+      const pace = paceText(row);
+      if (pace) {
+        const chart = {...main.chart};
+        if (row.pace.prior_mean != null) {
+          chart.start = row.pace.start;
+          chart.end = row.pace.end;
+          chart.bars = [[span(chart.start, chart.end) + " 日均", row.pace.prior_mean], [period, row.current]];
+        }
+        lines.push([fragment(pace, chart.label + " · " + pace, row.sources, chart)]);
+      }
+      if (row.models) {
+        const {count, up, down} = row.models, flat = count - up - down;
+        const breakdown = [[up, "增长"], [down, "下降"], [flat, "持平"]]
+          .filter(([n]) => n).map(([n, action]) => n + " 款" + action);
+        const text = count + " 款可比车型中，" + breakdown.join("，") + "。";
+        lines.push([fragment(text, row.metric + " · " + dates, [], {
+          kind: "models", label: subject + " · " + row.metric + "车型分布", unit: "款",
+          bars: [["增长", up], ["下降", down], ["持平", flat]]
+        })]);
+      }
+      if (row.changes.length) lines.push(row.changes.map((item, i) => {
+        const part = comparison(item, row.metric, item.name);
         const delta = item.previous === 0 ? "从零增至 " + item.current :
           direction(item.delta) + " " + Math.abs(item.delta);
-        const text = (i === 0 ? row.metric + "方面，" : "") + item.name + " " + delta +
-          " 单" + (i === row.changes.length - 1 ? "。" : "，");
-        return fragment(text, evidence(item.name + " · " + row.metric, item), item.sources);
+        part.text = (i === 0 ? row.metric + "方面，" : "") + item.name + " " + delta + " 单" +
+          (i === row.changes.length - 1 ? "。" : "，");
+        part.model = item.name;
+        part.delta = item.delta;
+        return part;
       }));
-    }
-    for (const row of report.shares) {
+      if (row.related) lines.push([comparison(row.related, row.related.metric, null, "history")]);
+      return lines;
+    });
+    const shares = report.shares.map(row => {
       const change = row.delta > 0 ? "上升" : "下降";
-      const text = row.name + "交车锁单占比由 " + percent(row.previous / row.previous_base) +
-        " 变为 " + percent(row.current / row.current_base) + "，" + change + " " + decimal(row.delta) + " 个百分点。";
+      const previous = row.previous / row.previous_base, current = row.current / row.current_base;
+      const text = row.name + "交车锁单占比由 " + percent(previous) +
+        " 变为 " + percent(current) + "，" + change + " " + decimal(row.delta) + " 个百分点。";
       const detail = row.name + "交车锁单 / 各分项锁单合计　" + base + "　" + row.previous + " / " +
         row.previous_base + " 单　→　" + period + "　" + row.current + " / " + row.current_base + " 单";
-      lines.push([fragment(text, detail, row.sources)]);
-    }
-    return {lines, text: lines.map(line => line.map(item => item.text).join("")).join("\n")};
+      return [fragment(text, detail, row.sources, {kind:"share", label:row.name + " · 交车锁单占比",
+        member:row.name, unit:"%", bars:[[base, previous * 100], [period, current * 100]]})];
+    });
+    const text = [title, dates + "。批次 " + batch + "。", ...groups.map(lines =>
+      lines.map(line => line.map(part => part.text).join("")).join(" ")), ...shares.map(([part]) => part.text)].join("\n");
+    return {dates, groups, shares, text};
   }
 
   async function copyText(text, current) {
@@ -79,22 +123,109 @@ window.OverviewBrief = (() => {
     }
   }
 
+  function clearChart() {
+    document.querySelector("#page .brief-comparison")?.remove();
+    document.querySelectorAll("#page .brief-target, #page .brief-current, #page .brief-base")
+      .forEach(node => node.classList.remove("brief-target", "brief-current", "brief-base"));
+  }
+
+  function showChart({item, report, panel, jump, back}) {
+    clearChart();
+    const {chart, evidence, sources} = item;
+    const box = document.createElement("section");
+    box.className = "brief-comparison";
+    box.tabIndex = -1;
+    box.setAttribute("aria-label", chart.label);
+    const header = document.createElement("div");
+    header.className = "brief-comparison-head";
+    const name = document.createElement("strong");
+    name.textContent = chart.label;
+    const returnButton = document.createElement("button");
+    returnButton.type = "button";
+    returnButton.textContent = "返回摘要";
+    returnButton.onclick = () => { clearChart(); back(); };
+    header.append(name, returnButton);
+    box.append(header);
+    const max = Math.max(...chart.bars.map(([, value]) => value || 0), 1);
+    for (const [label, value] of chart.bars) {
+      const bar = document.createElement("div");
+      bar.className = "brief-bar";
+      const caption = document.createElement("span");
+      caption.textContent = label;
+      const track = document.createElement("div");
+      const fill = document.createElement("i");
+      fill.style.width = ((value || 0) / max * 100) + "%";
+      track.append(fill);
+      const amount = document.createElement("b");
+      amount.textContent = value == null ? "数据不完整" : decimal(value) + (chart.unit || " 单");
+      bar.append(caption, track, amount);
+      box.append(bar);
+    }
+    if (chart.kind === "models" || chart.kind === "share") {
+      const note = document.createElement("small");
+      note.textContent = evidence;
+      box.append(note);
+    }
+    if (sources.length) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "来源底表";
+      details.append(summary);
+      for (const source of sources) {
+        const link = document.createElement("button");
+        link.type = "button";
+        link.textContent = source.file + " · " + source.sheet;
+        link.onclick = () => jump(source);
+        details.append(link);
+      }
+      box.append(details);
+    }
+    if (panel) {
+      panel.classList.add("brief-target");
+      panel.querySelector(".panel-head").after(box);
+      const mark = (node, date) => {
+        if (date >= report.start && date <= report.end) node.classList.add("brief-current");
+        else if (date >= (chart.start || report.base_start) && date <= (chart.end || report.base_end))
+          node.classList.add("brief-base");
+      };
+      panel.querySelectorAll("[data-trend-period]").forEach(node => mark(node, node.dataset.trendPeriod));
+      panel.querySelectorAll("tbody tr").forEach(node => mark(node, node.cells[0]?.textContent));
+      panel.querySelectorAll(".pie-legend-row").forEach(node => {
+        if (node.querySelector("b")?.textContent === chart.member) node.classList.add("brief-current");
+      });
+    } else {
+      box.classList.add("brief-standalone");
+      document.querySelector("#page .sections").before(box);
+    }
+    box.focus({preventScroll:true});
+    requestAnimationFrame(() => {
+      if (!box.isConnected) return;
+      const hits = panel?.querySelectorAll(".trend-period-hit.brief-current");
+      const scroll = panel?.querySelector(".stacked-chart");
+      if (scroll && hits.length) {
+        const last = hits[hits.length - 1].getBoundingClientRect();
+        scroll.scrollLeft += last.right - scroll.getBoundingClientRect().right + 32;
+      }
+      const row = panel?.querySelector("tr.brief-current,.pie-legend-row.brief-current");
+      row?.scrollIntoView({block:"center", inline:"nearest", behavior:"instant"});
+      (panel || box).scrollIntoView({block:"start", behavior:"instant"});
+    });
+  }
+
   let preference;
-  function bind({reports, subject, grain, batch, isCurrent, jump, toast}) {
-    const target = document.querySelector('#page [data-section-kind="history_table"] .panel-body');
-    if (!target || !reports) return;
+  function bind({reports, subject, grain, batch, isCurrent, openChart, toast}) {
     const host = document.createElement("section");
     host.className = "order-brief";
     host.setAttribute("aria-label", "经营摘要");
-    host.innerHTML = `<div class="brief-tools"><h3>经营摘要</h3><span>日表汇总 · 历史重算</span>
+    host.innerHTML = `<div class="brief-tools"><h2>经营摘要</h2><span></span>
       <div class="brief-modes" role="group" aria-label="摘要周期"></div>
       <button type="button" class="panel-source brief-copy">复制正文</button></div>
-      <div class="brief-preview" aria-live="polite"></div><div class="brief-proof" hidden></div>`;
-    target.prepend(host);
+      <div class="brief-preview" aria-live="polite"></div>`;
+    document.querySelector("#page").prepend(host);
     const tabs = host.querySelector(".brief-modes");
     const copy = host.querySelector(".brief-copy");
+    const caption = host.querySelector(".brief-tools>span");
     const preview = host.querySelector(".brief-preview");
-    const proof = host.querySelector(".brief-proof");
     const current = () => host.isConnected && isCurrent();
     const keys = Object.keys(modes).filter(key => reports[key]);
     if (!keys.length) {
@@ -111,58 +242,61 @@ window.OverviewBrief = (() => {
       tab.dataset.briefMode = key;
       tab.onclick = () => {
         if (!current()) return;
+        clearChart();
         mode = key;
         preference = {grain, mode};
         render();
       };
       tabs.append(tab);
     }
-    function trace(button, item) {
-      const opened = button.getAttribute("aria-expanded") === "true";
-      preview.querySelector('[aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
-      proof.hidden = opened;
-      if (opened) return;
-      button.setAttribute("aria-expanded", "true");
-      const caption = document.createElement("div");
-      caption.textContent = item.evidence;
-      proof.replaceChildren(caption);
-      for (const source of item.sources) {
-        const link = document.createElement("button");
-        link.type = "button";
-        link.className = "panel-source";
-        link.textContent = source.note + " · 底表";
-        link.title = source.file + " · " + source.sheet;
-        link.onclick = () => { if (current()) jump(source); };
-        proof.append(link);
-      }
-      proof.scrollIntoView({block:"nearest"});
-    }
     function render() {
-      const result = compose(subject, mode, reports[mode], batch);
+      const report = reports[mode];
+      const result = compose(subject, mode, report, batch);
       for (const tab of tabs.children) tab.setAttribute("aria-pressed", String(tab.dataset.briefMode === mode));
-      proof.hidden = true;
-      proof.replaceChildren();
-      preview.replaceChildren();
-      for (const line of result.lines) {
-        const p = document.createElement("p");
-        for (const item of line) {
-          const part = document.createElement("button");
-          part.type = "button";
-          part.textContent = item.text;
-          part.title = item.evidence;
-          part.setAttribute("aria-expanded", "false");
-          part.onclick = () => { if (current()) trace(part, item); };
-          p.append(part);
-        }
-        preview.append(p);
+      caption.replaceChildren();
+      for (const text of [subject, "本期 " + span(report.start, report.end), "基期 " + span(report.base_start, report.base_end)]) {
+        const label = document.createElement("span");
+        label.textContent = text;
+        caption.append(label);
       }
+      caption.title = "日表汇总 · 历史重算 · 批次 " + batch;
+      preview.replaceChildren();
+      const group = (lines, className) => {
+        const section = document.createElement("div");
+        section.className = className;
+        for (const line of lines) {
+          const p = document.createElement("p");
+          for (const item of line) {
+            const part = document.createElement("button");
+            part.type = "button";
+            if (item.model) {
+              p.className = "brief-models";
+              const change = document.createElement("b");
+              change.textContent = (item.delta > 0 ? "+" : "−") + Math.abs(item.delta) + " 单";
+              change.className = item.delta > 0 ? "brief-up" : "brief-down";
+              part.append(item.model + " ", change);
+              part.setAttribute("aria-label", item.chart.metric + " · " + item.model + " " +
+                direction(item.delta) + " " + Math.abs(item.delta) + " 单");
+            } else part.textContent = item.text;
+            part.title = item.evidence;
+            part.dataset.briefChart = item.chart.kind;
+            part.onclick = () => {
+              if (current()) openChart(item, report, part);
+            };
+            p.append(part);
+          }
+          section.append(p);
+        }
+        preview.append(section);
+      };
+      result.groups.forEach(lines => group(lines, "brief-column"));
+      if (result.shares.length) group(result.shares, "brief-shares");
       copy.onclick = async () => {
-        if (!current()) return;
         const copied = await copyText(result.text, current);
         if (current()) toast(copied ? "已复制经营摘要" : "复制失败，可选中正文复制");
       };
     }
     render();
   }
-  return {bind, compose};
+  return {bind, compose, showChart};
 })();

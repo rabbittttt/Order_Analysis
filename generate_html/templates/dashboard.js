@@ -672,7 +672,8 @@
   function rememberReadingPosition(){
     if(restoringReadingPosition||$('#page')?.getAttribute('aria-busy')==='true')return;
     const page=$('#page'),table=$('#rawTable');
-    try{history.replaceState({...history.state,reading:{page:page?.scrollTop||0,tableTop:table?.scrollTop||0,tableLeft:table?.scrollLeft||0}},'',location.href)}catch{}
+    try{history.replaceState({...history.state,reading:{page:page?.scrollTop||0,tableTop:table?.scrollTop||0,tableLeft:table?.scrollLeft||0,
+      overviewTop:state.module==="overview" ? window.scrollY : undefined}},'',location.href)}catch{}
   }
   function readRawLocation(params){
     if(!params.has('rawFile'))return;
@@ -689,7 +690,16 @@
     state.grain=params.get("grain")||state.grain;state.period=params.get("period")||null;
     if(state.module==="launch_rhythm"&&!params.get("grain"))state.grain="day";
     readRawLocation(params);
-    try{if(await ensureState()===false)return;await renderAll();if(reading){$('#page').scrollTop=reading.page||0;const table=$('#rawTable');if(table){table.scrollTop=reading.tableTop||0;table.scrollLeft=reading.tableLeft||0;}}}
+    try{
+      if(await ensureState()===false)return;
+      await renderAll();
+      if(reading){
+        $('#page').scrollTop=reading.page||0;
+        if(state.module==="overview" && Number.isFinite(reading.overviewTop))window.scrollTo({top:reading.overviewTop,behavior:"instant"});
+        const table=$('#rawTable');
+        if(table){table.scrollTop=reading.tableTop||0;table.scrollLeft=reading.tableLeft||0;}
+      }
+    }
     finally{restoringReadingPosition=false;}
   }
 
@@ -845,6 +855,60 @@
       requestAnimationFrame(align);
     });
   }
+  let briefRequest = 0;
+  async function openBriefChart(item, report, button) {
+    const request = ++briefRequest, catalog = DATA, revision = pageRevision;
+    const origin = {subject:state.subject, grain:state.grain, period:state.period};
+    const {chart} = item;
+    const owner = chart.name ? DATA.subjects.find(entry => entry.name === chart.name) : subject();
+    let sectionIndex = -1, destination;
+    if (moduleAvailable(owner, "overview") && chart.kind !== "models") {
+      try {
+        const board = await getDashboard(owner.id, "overview");
+        // Brief totals always come from daily exports. Never replace a partial
+        // week with a full week or silently fall back to the latest period.
+        const page = board?.views?.day?.pages?.[report.end];
+        sectionIndex = page?.sections?.findIndex(section => {
+          if (chart.kind === "history") return section.kind === "history_table";
+          if (chart.kind === "share") {
+            return report.start === report.end && section.kind === "donut" &&
+              section.data.rows.some(row => row.label === chart.member && Math.abs(row.share * 100 - chart.bars[1][1]) < 1e-6);
+          }
+          return section.kind === "stacked_trend" && section.title.endsWith(chart.metric + "趋势") &&
+            section.data.periods.includes(report.end);
+        }) ?? -1;
+        if (sectionIndex >= 0) destination = {subject:owner.id, grain:"day", period:report.end};
+      } catch {
+        // The report itself still contains the verified comparison and sources.
+      }
+    }
+    if (request !== briefRequest || !button.isConnected || catalog !== DATA || pageRevision !== revision ||
+        state.module !== "overview" || Object.keys(origin).some(k => origin[k] !== state[k])) return;
+    const changed = destination && Object.keys(destination).some(k => destination[k] !== state[k]);
+    const originalUrl = location.href;
+    if (changed) {
+      rememberReadingPosition();
+      Object.assign(state, destination);
+      const nextRevision = navigationRevision + 1;
+      await renderAll();
+      if (navigationRevision !== nextRevision || catalog !== DATA || state.module !== "overview" ||
+          Object.keys(destination).some(k => destination[k] !== state[k])) return;
+      syncUrl("push");
+    }
+    const panel = destination && document.querySelector('#page [data-overview-index="' + sectionIndex + '"]');
+    if (!document.querySelector("#page .sections")) return;
+    window.OverviewBrief.showChart({
+      item, report, panel,
+      jump:source => { rememberReadingPosition(); jumpToSource(source); },
+      back:async () => {
+        if (changed && originalUrl !== location.href) { history.back(); return; }
+        if (changed) { Object.assign(state, origin); await renderAll(); }
+        const target = button.isConnected ? button : document.querySelector("#page .brief-modes [aria-pressed=true]");
+        target?.focus({preventScroll:true});
+        target?.closest(".order-brief")?.scrollIntoView({block:"start", behavior:"instant"});
+      }
+    });
+  }
   async function renderPage(){
     bindTrendAnnotationTooltips.hide?.();
     rhythmObserver?.disconnect();rhythmObserver=null;
@@ -867,7 +931,7 @@
         batch: catalog.dataset_id || "离线 " + String(catalog.meta.generated_at).replace("T", " "),
         isCurrent: () => catalog === DATA && revision === pageRevision && subjectId === state.subject &&
           moduleId === state.module && grain === state.grain && period === state.period,
-        jump: source => { rememberReadingPosition(); jumpToSource(source); }, toast: showToast
+        openChart: openBriefChart, toast: showToast
       });
     }
     window.MixComparison?.bind({
@@ -975,7 +1039,8 @@
     </div>` : source;
     const content=renderer(item.data);
     const body=annotationControls ? `<div id="${chartId}" data-trend-chart="${index}">${content}</div>` : content;
-    return `<article class="panel ${item.width==="half"?"":"full"}${appendix?' has-cancel-ranking':''}" data-section-kind="${esc(item.kind||"")}"><div class="panel-head${annotationControls?' has-trend-actions':''}"><div><h2>${esc(item.title)}</h2><span>${esc(item.meta)}</span></div>${actions}</div><div class="panel-body">${body}${appendix}</div></article>`;
+    const overviewIndex=state.module==="overview" ? ` data-overview-index="${index}"` : "";
+    return `<article class="panel ${item.width==="half"?"":"full"}${appendix?' has-cancel-ranking':''}" data-section-kind="${esc(item.kind||"")}"${overviewIndex}><div class="panel-head${annotationControls?' has-trend-actions':''}"><div><h2>${esc(item.title)}</h2><span>${esc(item.meta)}</span></div>${actions}</div><div class="panel-body">${body}${appendix}</div></article>`;
   }
   const channelPanelData=new Map();
   let channelPanelResizeObserver=null;
@@ -1300,7 +1365,7 @@
       : {height:0,markup:""};
     if(!annotations.markup&&window.CHART_RENDER_MODE==="original"&&originalImage)return `<div class="original-chart"><img src="${originalImage}" alt="${esc(data.headline||"Excel原始图表")}"/></div>`;
     const points=totals.map((value,index)=>`${left+index*step+step/2},${bottom-Number(value)/maxTotal*plotH}`).join(" ");
-    const hits=periods.map((period,index)=>{const details=[String(period),'总计\t'+fmt(totals[index]),...series.map(item=>`${item.name}\t${(Math.max(0,Number(item.values[index]||0))*100).toFixed(1)}%`)];return `<rect class="rhythm-day-hit trend-period-hit" x="${left+index*step}" y="0" width="${step}" height="${bottom}" fill="transparent" tabindex="0" role="img" aria-label="${esc(details.join('\n'))}"/>`}).join("");
+    const hits=periods.map((period,index)=>{const details=[String(period),'总计\t'+fmt(totals[index]),...series.map(item=>`${item.name}\t${(Math.max(0,Number(item.values[index]||0))*100).toFixed(1)}%`)];return `<rect class="rhythm-day-hit trend-period-hit" data-trend-period="${esc(period)}" x="${left+index*step}" y="0" width="${step}" height="${bottom}" fill="transparent" tabindex="0" role="img" aria-label="${esc(details.join('\n'))}"/>`}).join("");
     const legend=series.map((item,index)=>`<span><i style="background:${seriesFill(index)}"></i>${esc(item.name)}</span>`).join("")+`<span><i class="line-key"></i>总计</span>`;
     return `<div class="stacked-chart" style="--trend-plot-height:${H}px"><svg viewBox="0 0 ${W} ${H}" style="width:${W}px;height:${H}px"><g><line x1="${left}" y1="${bottom}" x2="${W-20}" y2="${bottom}" stroke="#e6ebf1"/>${bars}<polyline points="${points}" fill="none" stroke="${trendLine}" stroke-width="2.5"/>${values}${hits}</g>${annotations.markup}</svg></div><div class="legend trend-legend">${legend}</div>`;
   }

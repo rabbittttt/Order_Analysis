@@ -582,7 +582,9 @@ def _log_lock_share_issues(
         )
 
 
-_BRIEF_METRICS = {"留存大定": "大定选配比例", "交车锁单": "锁单选配比例"}
+_BRIEF_METRICS = {"留存大定": "大定", "交车锁单": "已交付"}
+_BRIEF_SHEETS = {"留存大定": "大定选配比例", "大定": "大定选配比例",
+                 "交车锁单": "锁单选配比例", "已交付": "锁单选配比例"}
 
 
 def _brief_windows(period, grain, cutoff, today):
@@ -603,11 +605,34 @@ def _brief_windows(period, grain, cutoff, today):
 
 def _brief_count(series, metric, days):
     # Only a missing column *within* a confirmed sparse export can be zero.
+    values = _brief_values(series, metric, days)
+    return sum(values) if values is not None else None
+
+
+def _brief_values(series, metric, days):
     values = [_ranking_value(series, metric, day) for day in days]
     if not all(isinstance(v, (float, int)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
                for v in values):
         return None
-    return sum(values)
+    return values
+
+
+def _brief_pace(daily, metric, days, values, previous):
+    """Compare a single day with the preceding seven days, or align weekdays."""
+    if values is None:
+        return None
+    if len(days) == 1:
+        end = date.fromisoformat(days[0])
+        preceding = [(end - timedelta(days=i)).isoformat() for i in range(7, 0, -1)]
+        total = _brief_count(daily, metric, preceding)
+        return {"prior_mean": total / 7, "start": preceding[0], "end": preceding[-1]} if total is not None else None
+    peak = max(values)
+    result = {"mean": sum(values) / len(values), "days": len(values)}
+    if values.count(peak) == 1:
+        result.update(peak=peak, peak_date=days[values.index(peak)])
+    if previous is not None:
+        result["higher_days"] = sum(a > b for a, b in zip(values, previous))
+    return result
 
 
 def _brief_report(end, length, daily, models, children, sources):
@@ -618,8 +643,15 @@ def _brief_report(end, length, daily, models, children, sources):
         return {key: _brief_count(series, metric, dates) for key, dates in (("current", days), ("previous", base))}
 
     totals = []
-    for metric in _BRIEF_METRICS:
-        total = {"metric": metric, **pair(daily, metric), "sources": sources["subject"][metric]}
+    for metric, related in _BRIEF_METRICS.items():
+        values = _brief_values(daily, metric, days)
+        previous = _brief_values(daily, metric, base)
+        total = {"metric": metric, "current": sum(values) if values is not None else None,
+                 "previous": sum(previous) if previous is not None else None, "sources": sources["subject"][metric],
+                 "pace": _brief_pace(daily, metric, days, values, previous)}
+        counts = pair(daily, related)
+        if counts["current"] is not None:
+            total["related"] = {"metric": related, **counts, "sources": sources["subject"][related]}
         comparable = {}
         if total["current"] is not None and total["previous"] is not None:
             for name, series in models.items():
@@ -636,6 +668,8 @@ def _brief_report(end, length, daily, models, children, sources):
         rises = [row for row in changes if row["delta"] > 0]
         drops = [row for row in changes if row["delta"] < 0]
         total["changes"] = rises[:2] + drops[:2]
+        if comparable:
+            total["models"] = {"count": len(comparable), "up": len(rises), "down": len(drops)}
         totals.append(total)
 
     # Same denominator as the overview donut, before redistributing display counts.
@@ -672,7 +706,7 @@ def _overview_briefings(store, subject, daily, cutoff, today, grains, rolling_mo
         models = {name: {} for name in aggregate_members(subject.name)}
 
     def read(name, metric, series):
-        found = store.find_subject_sheet(_BRIEF_METRICS[metric], name, "day")
+        found = store.find_subject_sheet(_BRIEF_SHEETS[metric], name, "day")
         if not found:
             return []
         if metric not in series:
@@ -685,7 +719,7 @@ def _overview_briefings(store, subject, daily, cutoff, today, grains, rolling_mo
         children = []
     child_series = {name: models.get(name, {}) for name in children}
     sources = {
-        "subject": {m: read(subject.name, m, daily) for m in _BRIEF_METRICS},
+        "subject": {m: read(subject.name, m, daily) for m in _BRIEF_SHEETS},
         "models": {name: {m: read(name, m, series) for m in _BRIEF_METRICS} for name, series in models.items()},
         "children": [ref for name, series in child_series.items() for ref in read(name, "交车锁单", series)],
     }
