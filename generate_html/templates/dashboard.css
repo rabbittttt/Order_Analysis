@@ -3242,10 +3242,6 @@ button {
 .brief-preview p {margin:0;min-width:0}
 .brief-column {color:var(--muted);min-width:0}
 .brief-column p:first-child {font-weight:700;color:var(--ink);margin-bottom:3px}
-.brief-column p:first-child button::before {
-  content:"";display:inline-block;vertical-align:-1px;width:4px;height:1em;border-radius:2px;margin-right:8px;background:var(--primary)
-}
-.brief-column+.brief-column p:first-child button::before {background:#198876}
 .brief-models {display:flex;gap:2px 16px;flex-wrap:wrap}
 .brief-column .brief-models {margin:4px 0;color:var(--ink);font-size:var(--font-caption)}
 .brief-models b {white-space:nowrap}
