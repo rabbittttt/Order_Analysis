@@ -362,7 +362,27 @@
     const key=String(value??"").trim().replace(/\s+/g,"").toLowerCase(),capacity=key.match(/^(\d+(?:\.\d+)?)(?:度|kwh|千瓦时)$/);
     return capacity?`battery:${Number(capacity[1])}`:key;
   };
-  const optionColor=value=>assignedSeriesColor(optionColorAssignments,optionColorKey(value));
+  const batteryPalette=[
+    ...stackedTrendPalette,
+    '#90D0B0','#F3A890','#B3B0E4','#EBD78D',
+    '#85C5CF','#E6A5CE','#BBD58D','#D6B49F','#CFD6E1'
+  ];
+  const batteryColorsUsed=new Set();
+  let nextBatteryShade=0;
+  function optionColor(value){
+    const key=optionColorKey(value);
+    if(optionColorAssignments.has(key))return optionColorAssignments.get(key);
+    let color=batteryPalette[optionColorAssignments.size];
+    while(!color||batteryColorsUsed.has(color)){
+      // Walk a pastel RGB cube with a stride coprime to its size (112³).
+      const shade=nextBatteryShade++*521791%(112**3);
+      const rgb=[shade%112,Math.floor(shade/112)%112,Math.floor(shade/(112**2))];
+      color='#'+rgb.map(channel=>(channel+136).toString(16)).join('').toUpperCase();
+    }
+    batteryColorsUsed.add(color);
+    optionColorAssignments.set(key,color);
+    return color;
+  }
   let moduleLabels = DATA.config.module_labels;
   const state = {subject:null,module:"overview",grain:"week",period:null,rawFile:0,rawSheet:0,rawQuery:"",rawOffset:0,rawFreezeRow:true,rawFreezeColumn:false,rawFreezeFirstColumn:true};
   const boardCache={};
