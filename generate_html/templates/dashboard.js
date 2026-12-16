@@ -366,10 +366,7 @@
     '#74C8A0','#FB9981','#A09CE1','#E7C35A',
     '#60B4BF','#E69BCA','#ACC968','#C09B82','#BCC3CE'
   ];
-  function optionColor(value,dimension){
-    if(!mixColorScales.has(dimension))mixColorScales.set(dimension,{colors:new Map(),used:new Set(),shade:0});
-    const scale=mixColorScales.get(dimension);
-    const key=dimension==='电池包'?optionColorKey(value):value;
+  function assignMixColor(scale,key){
     if(scale.colors.has(key))return scale.colors.get(key);
     let color=mixPalette[scale.colors.size];
     while(!color||scale.used.has(color)){
@@ -381,6 +378,12 @@
     scale.used.add(color);
     scale.colors.set(key,color);
     return color;
+  }
+  function optionColor(value,dimension){
+    if(!mixColorScales.has(dimension))mixColorScales.set(dimension,{colors:new Map(),used:new Set(),shade:0});
+    const scale=mixColorScales.get(dimension);
+    const key=dimension==='电池包'?optionColorKey(value):value;
+    return assignMixColor(scale,key);
   }
   let moduleLabels = DATA.config.module_labels;
   const state = {subject:null,module:"overview",grain:"week",period:null,rawFile:0,rawSheet:0,rawQuery:"",rawOffset:0,rawFreezeRow:true,rawFreezeColumn:false,rawFreezeFirstColumn:true};
@@ -1274,12 +1277,15 @@
     // Older share-only payloads have values; they contain no quantity to display.
     const combined=!metric,stackedShares=combined||metric==='share';
     const totals=combined?mixPeriodTotals(periods,series):[],showTotals=totals.some(channelKnown);
-    const seriesColor=combined?name=>optionColor(name,dimension):name=>optionSeriesColor(optionColorKey(name));
     const valuesFor=item=>(combined?item.shares:item.values)||[];
     if(stackedShares){
       series=series.filter(item=>valuesFor(item).some(value=>channelKnown(value)&&value>0));
       if(!series.length&&!showTotals)return '<div class="empty-image">图表Sheet暂无可绘制数据</div>';
     }
+    const localBatteryScale=dimension==='电池包'?{colors:new Map(),used:new Set(),shade:0}:null;
+    const seriesColor=localBatteryScale
+      ?name=>assignMixColor(localBatteryScale,optionColorKey(name))
+      :combined?name=>optionColor(name,dimension):name=>optionSeriesColor(optionColorKey(name));
     const lineMax=stackedShares?1:channelAxisMax(series.flatMap(valuesFor));
     const totalMax=showTotals?4*Math.ceil(channelAxisMax(totals)/4):1;
     const describe=(item,i)=>combined
