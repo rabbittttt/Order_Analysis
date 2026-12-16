@@ -115,7 +115,6 @@
   }
   const pieColor=categoryScale(["问界","智界","享界","尊界","尚界"]);
   const optionSeriesColor=categoryScale();
-  const structureColor=categoryScale(["动力","电池包","版本","外观","内饰","轮毂","门店类型","地理区域"]);
   const feeBandColor=categoryScale(["免费","0-5000","5000-10000","10000-15000","15000-以上"]);
   const moduleIcons = {
     overview:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
@@ -357,30 +356,30 @@
     }
     return Math.min(Math.max(y,minY),maxY);
   }
-  const optionColorAssignments=new Map();
+  const mixColorScales=new Map();
   const optionColorKey=value=>{
     const key=String(value??"").trim().replace(/\s+/g,"").toLowerCase(),capacity=key.match(/^(\d+(?:\.\d+)?)(?:度|kwh|千瓦时)$/);
     return capacity?`battery:${Number(capacity[1])}`:key;
   };
-  const batteryPalette=[
+  const mixPalette=[
     ...stackedTrendPalette,
     '#74C8A0','#FB9981','#A09CE1','#E7C35A',
     '#60B4BF','#E69BCA','#ACC968','#C09B82','#BCC3CE'
   ];
-  const batteryColorsUsed=new Set();
-  let nextBatteryShade=0;
-  function optionColor(value){
-    const key=optionColorKey(value);
-    if(optionColorAssignments.has(key))return optionColorAssignments.get(key);
-    let color=batteryPalette[optionColorAssignments.size];
-    while(!color||batteryColorsUsed.has(color)){
+  function optionColor(value,dimension){
+    if(!mixColorScales.has(dimension))mixColorScales.set(dimension,{colors:new Map(),used:new Set(),shade:0});
+    const scale=mixColorScales.get(dimension);
+    const key=dimension==='电池包'?optionColorKey(value):value;
+    if(scale.colors.has(key))return scale.colors.get(key);
+    let color=mixPalette[scale.colors.size];
+    while(!color||scale.used.has(color)){
       // Walk a pastel RGB cube with a stride coprime to its size (112³).
-      const shade=nextBatteryShade++*521791%(112**3);
+      const shade=scale.shade++*521791%(112**3);
       const rgb=[shade%112,Math.floor(shade/112)%112,Math.floor(shade/(112**2))];
       color='#'+rgb.map(channel=>(channel+136).toString(16)).join('').toUpperCase();
     }
-    batteryColorsUsed.add(color);
-    optionColorAssignments.set(key,color);
+    scale.used.add(color);
+    scale.colors.set(key,color);
     return color;
   }
   let moduleLabels = DATA.config.module_labels;
@@ -856,7 +855,7 @@
     if(revision!==pageRevision||moduleId!==state.module||subjectId!==state.subject)return;
     if(!board||!page){$("#page").innerHTML=`<div class="empty-page">当前主体暂无该分析</div>`;return}
     channelPanelData.clear();
-    $("#page").innerHTML=`${renderKpis(page.kpis)}<div class="sections">${renderSections(page.sections)}</div>`;
+    $("#page").innerHTML=`${renderKpis(page.kpis)}<div class="sections">${renderSections(page.sections,board.views[state.grain])}</div>`;
     bindRhythmCharts();
     bindChannelPanels();
     bindSkuHeatmaps();
@@ -938,11 +937,17 @@
       return {...item,data:{...item.data,rows:[[weekly?'周期':'日期',...launch.data.dates],...rows]}};
     });
   }
-  function renderSections(items){
+  function renderSections(items,view){
     items=state.module==='launch_rhythm'?injectLaunchDateRows(items||[]):(items||[]);
     const rankingIndex=state.module==='cancellation'?items.findIndex(item=>item.kind==='bars'&&item.title==='选配退订率排行'):-1;
     const trendIndex=rankingIndex>=0?items.findIndex(item=>item.kind==='daily_cancel'):-1;
     return items.map((item,index)=>{
+      if(item.kind==='structure_cards'){
+        const hasBattery=items.some(section=>section.kind==='mix_combo_trend'&&section.title.startsWith('电池包'));
+        const trends=structureTrends(view,state.period,hasBattery);
+        const comparison=renderSection({kind:'mix_comparison',title:'阶段对照',meta:'各阶段独立汇总 · 历史重算'},index);
+        return comparison+(trends.length?renderSection({...item,meta:'选配数量与占比趋势',data:trends},index):'');
+      }
       const mixTrend=['order_mix','lock_mix','small_order_mix'].includes(state.module)&&['mix_trend','mix_combo_trend'].includes(item.kind);
       if(mixTrend&&['内饰颜色 · 数量与占比','内饰颜色数量趋势','内饰颜色占比趋势'].includes(item.title))return '';
       if(mixTrend&&['电池包度数 · 数量与占比','电池包度数占比趋势'].includes(item.title))item={...item,width:'full'};
@@ -957,7 +962,7 @@
   }
   function renderSection(item,index,appendix=''){
     const pieBars=item.kind==='bars'&&item.title==='门店渠道订单量';
-    const renderer=pieBars?data=>renderPieChart(data,channelLineColor):({mix_trend:renderMixTrend,mix_combo_trend:renderMixTrend,channel_panel:renderChannelPanel,stacked_trend:()=>renderStackedTrendSection(item),table:renderTable,bars:renderBars,donut:renderPieChart,structure_cards:renderStructureCards,funnel:renderFunnel,cohort_matrix:renderCohortMatrix,rank_cards:data=>renderRankCards(data,'',item.title==='各代际高频选配项'?5:null),rise_rank_cards:data=>renderRankCards(data,'rise'),drop_rank_cards:data=>renderRankCards(data,'drop'),rights:renderRights,fee_band_structure:renderFeeBandStructure,fee_period_bands:renderFeePeriodBands,fee_heatmap:renderFeeHeatmap,heat_table:renderTable,sku_heatmap:renderSkuHeatmap,combo_matrix:renderComboMatrix,tail_distribution:renderTailDistribution,launch_composite:renderLaunch,launch_hourly:renderLaunchHourly,matrix:renderTable,trend:renderTrend,hourly:renderHourly,small_order_rhythm:renderSmallOrderRhythm,cancel_cards:renderCancelCards,history_table:renderHistoryTable,daily_cancel:renderDailyCancel}[item.kind]||renderUnknown);
+    const renderer=pieBars?data=>renderPieChart(data,channelLineColor):({mix_trend:renderMixTrend,mix_combo_trend:renderMixTrend,channel_panel:renderChannelPanel,stacked_trend:()=>renderStackedTrendSection(item),table:renderTable,bars:renderBars,donut:renderPieChart,structure_cards:renderStructureCards,mix_comparison:()=>'<div class="mix-compare"></div>',funnel:renderFunnel,cohort_matrix:renderCohortMatrix,rank_cards:data=>renderRankCards(data,'',item.title==='各代际高频选配项'?5:null),rise_rank_cards:data=>renderRankCards(data,'rise'),drop_rank_cards:data=>renderRankCards(data,'drop'),rights:renderRights,fee_band_structure:renderFeeBandStructure,fee_period_bands:renderFeePeriodBands,fee_heatmap:renderFeeHeatmap,heat_table:renderTable,sku_heatmap:renderSkuHeatmap,combo_matrix:renderComboMatrix,tail_distribution:renderTailDistribution,launch_composite:renderLaunch,launch_hourly:renderLaunchHourly,matrix:renderTable,trend:renderTrend,hourly:renderHourly,small_order_rhythm:renderSmallOrderRhythm,cancel_cards:renderCancelCards,history_table:renderHistoryTable,daily_cancel:renderDailyCancel}[item.kind]||renderUnknown);
     const annotationControls=item.kind==="stacked_trend" && item.data?.periods?.length;
     const chartId="trendChart"+index;
     const source=renderPanelSource(item,index);
@@ -1121,7 +1126,7 @@
     });
   }
   function bindChannelPanels(){
-    bindChannelScrollers([...document.querySelectorAll('.channel-panel [data-channel-scroll]')]);
+    bindChannelScrollers([...document.querySelectorAll('.channel-panel [data-channel-scroll],.mix-trend-chart .channel-plot-scroll')]);
     document.querySelectorAll('[data-channel-panel]').forEach(root=>{
       const data=channelPanelData.get(root.dataset.channelPanel);if(!data)return;
       const history=channelHistory(data),names=channelNames(data,history),chart=root.querySelector('.channel-chart-block'),tooltip=root.querySelector('[data-channel-tooltip]');
@@ -1144,7 +1149,7 @@
       });
     });
   }
-  function batteryPeriodTotals(periods,series){
+  function mixPeriodTotals(periods,series){
     return periods.map((_,i)=>{
       let total=null;
       for(const item of series){
@@ -1181,7 +1186,7 @@
     }
     return labels.map(label=>`<text class="chart-data-label ${label.css}" x="${x}" y="${label.y}" text-anchor="middle"><title>${label.tip}</title>${label.text}</text>`).join('');
   }
-  function renderBatteryLabels(labels,total,x,top){
+  function renderStackedMixLabels(labels,total,x,top){
     // Keep each percentage inside its segment, even when the total crosses it.
     const gap=19;
     const markup=labels.map(({y,height,text,tip})=>{
@@ -1197,12 +1202,12 @@
     if(!total)return markup;
     return markup+`<text class="chart-data-label total-label" x="${x}" y="${Math.max(top,total.y)}" text-anchor="middle"><title>${total.tip}</title>${total.text}</text>`;
   }
-  function renderMixTrend({periods,series,metric}){
+  function renderMixTrend({periods,series,metric,dimension='电池包'}){
     const g=channelChartGeometry(periods,series,false);
     // Older share-only payloads have values; they contain no quantity to display.
     const combined=!metric,stackedShares=combined||metric==='share';
-    const totals=combined?batteryPeriodTotals(periods,series):[],showTotals=totals.some(channelKnown);
-    const seriesColor=combined?optionColor:name=>optionSeriesColor(optionColorKey(name));
+    const totals=combined?mixPeriodTotals(periods,series):[],showTotals=totals.some(channelKnown);
+    const seriesColor=combined?name=>optionColor(name,dimension):name=>optionSeriesColor(optionColorKey(name));
     const valuesFor=item=>(combined?item.shares:item.values)||[];
     if(stackedShares){
       series=series.filter(item=>valuesFor(item).some(value=>channelKnown(value)&&value>0));
@@ -1213,7 +1218,7 @@
     const describe=(item,i)=>combined
       ?`${esc(periods[i])} · ${esc(item.name)} · 占比 ${channelValue(item.shares?.[i],'percent')} · 数量 ${channelValue(item.counts?.[i])}`
       :`${esc(periods[i])} · ${esc(item.name)} · ${channelValue(item.values?.[i],stackedShares?'percent':'number')}`;
-    const totalDescription=i=>`${esc(periods[i])} · 电池包总量 ${channelValue(totals[i])} 单`;
+    const totalDescription=i=>`${esc(periods[i])} · ${esc(dimension)}总量 ${channelValue(totals[i])} 单`;
     const shareLabel=value=>value>=0.01?`${(value*100).toFixed(0)}%`:'';
     const labelWidths=series.flatMap(item=>valuesFor(item).flatMap((value,i)=>channelKnown(value)&&(!stackedShares||value>=0.01)?[stackedShares?rhythmTextWidth(shareLabel(value),12)+12:fmt(value).length*8+12]:[]));
     const labelStep=Math.max(42,...periods.map(period=>rhythmTextWidth(rhythmAxisText(period),12)+8),...labelWidths,...totals.filter(channelKnown).map(value=>fmt(value).length*8+12));
@@ -1251,13 +1256,13 @@
       }).join('');
       return `<path class="channel-series-line" d="${channelLinePath(values,g,lineMax)}" stroke="${color}"/>${points}`;
     }).join('');
-    const totalLine=showTotals?`<path class="channel-total-line" d="${channelLinePath(totals,g,totalMax)}"><title>电池包总量</title></path>`:'';
+    const totalLine=showTotals?`<path class="channel-total-line" d="${channelLinePath(totals,g,totalMax)}"><title>${esc(dimension)}总量</title></path>`:'';
     const dataLabels=labelsByPeriod.map((shares,i)=>{
       const value=totals[i],lineY=channelKnown(value)?g.bottom-value/totalMax*plotHeight:null,total=lineY!=null?{
         css:'total-label',y:lineY-16,lineY,text:fmt(value),tip:totalDescription(i)
       }:null;
       const x=(i+.5)*g.step;
-      if(combined)return renderBatteryLabels(shares,total,x,labelTop);
+      if(combined)return renderStackedMixLabels(shares,total,x,labelTop);
       return renderMixLabels(shares,total,x,labelTop,g.bottom-8,labelGap);
     }).join('');
     const labels=periods.map((period,i)=>`<text class="channel-axis-label" x="${(i+.5)*g.step}" y="${g.bottom+20}" text-anchor="middle">${esc(String(period).replace(/^\d{4}-(\d{2}-\d{2})$/,'$1'))}</text>`).join('');
@@ -1329,16 +1334,33 @@
     const legend=source.map(row=>{const percent=row.value/total*100,count=Number.isFinite(Number(row.count))?` · ${fmt(Number(row.count))}单`:'';return `<div class="pie-legend-row"><span><i style="background:${seriesColor(row.label)}"></i><b title="${esc(row.label)}">${esc(row.label)}</b></span><strong>${percent.toFixed(1)}%${count}</strong></div>`}).join('');
     return `<div class="pie-chart"><div class="pie-visual"><svg viewBox="0 0 200 200" role="img" aria-label="占比圆环图"><circle class="pie-track" cx="100" cy="100" r="${radius}"/><g transform="rotate(-90 100 100)">${slices}</g><g class="pie-slice-labels">${sliceLabels}</g><text class="pie-total" x="100" y="96" text-anchor="middle">${totalCount!=null?fmt(totalCount):`${total.toFixed(1)}%`}</text><text class="pie-total-label" x="100" y="113" text-anchor="middle">${totalCount!=null?'合计':'占比'}</text></svg></div><div class="pie-legend">${legend}</div></div>`;
   }
-  function renderStructureCards(groups){
-    const cards=groups.map(group=>{
-      const color=structureColor(group.name);
-      const rows=group.rows.map(row=>{
-        const value=shareValue(row),change=Number(row.change||0)*100;
-        return `<div class="bar-row"><label>${esc(row.label)}<span class="change ${change>=0?"pos":"neg"}">${change>=0?"+":""}${change.toFixed(1)}%</span></label><div class="track"><div class="fill" style="width:${Math.min(value,100)}%;background:${color}"></div></div><b>${value.toFixed(1)}%</b></div>`;
-      }).join("");
-      return `<section class="structure-card"><h3>${esc(group.name)}</h3><div class="bars">${rows}</div></section>`;
-    });
+  function renderStructureCards(trends){
+    const cards=trends.map(trend=>
+      `<section class="structure-card"><h3>${esc(trend.dimension)}</h3>${renderMixTrend(trend)}</section>`);
     return `<div class="structure-grid">${cards.join("")}</div>`;
+  }
+  function structureTrends(view,period,hasBattery){
+    // Rows are ranked separately each period. Join by option name, never by row number.
+    const periods=view.periods.slice(0,view.periods.indexOf(period)+1);
+    const dimensions=new Map();
+    periods.forEach((key,index)=>{
+      const groups=view.pages[key]?.sections.find(section=>section.kind==='structure_cards')?.data||[];
+      for(const {name,rows} of groups){
+        if(hasBattery&&name==='电池包')continue;
+        if(!dimensions.has(name))dimensions.set(name,new Map());
+        const options=dimensions.get(name);
+        for(const row of rows){
+          if(!options.has(row.label)){
+            options.set(row.label,{name:row.label,shares:periods.map(()=>null),counts:periods.map(()=>null)});
+          }
+          const option=options.get(row.label);
+          option.shares[index]=row.share??null;
+          option.counts[index]=row.count??null;
+        }
+      }
+    });
+    return [...dimensions].filter(([,options])=>options.size).map(([dimension,options])=>
+      ({dimension,periods,series:[...options.values()]}));
   }
   function renderFunnel(stages){
     const rate=value=>Number.isFinite(value)?`${(value*100).toFixed(1)}%`:'—',quantity=value=>Number.isFinite(value)?fmt(value):'—';

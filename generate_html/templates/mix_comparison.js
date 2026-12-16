@@ -118,37 +118,14 @@ window.MixComparison = (() => {
   }
   function bind({subjects, subject, moduleId, grain, period, getDashboard, jumpToSource, esc, fmt}) {
     if (!stages.some(s => s.id === moduleId)) return;
-    const panel = document.querySelector('#page [data-section-kind="structure_cards"]');
+    const panel = document.querySelector('#page [data-section-kind="mix_comparison"]');
     if (!panel) return;
     const models = subjects.filter(item => item.type === "generation" && stages.some(s => item.modules.includes(s.id)));
-    if (!models.length) return;
-    const heading = panel.querySelector(".panel-head");
-    const meta = heading.querySelector("span");
-    const caption = meta?.textContent;
-    const original = panel.querySelector(".structure-grid");
-    const source = heading.querySelector("[data-panel-source]");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "panel-source mix-open";
-    button.textContent = "阶段对照";
-    button.setAttribute("aria-expanded", "false");
-    const host = document.createElement("div");
-    host.className = "mix-compare";
-    host.hidden = true;
-    original.after(host);
-    if (source) source.before(button);
-    else heading.append(button);
-    button.onclick = () => {
-      const opening = host.hidden;
-      host.hidden = !opening;
-      original.hidden = opening;
-      if (source) source.hidden = opening;
-      if (meta) meta.textContent = opening ? "各阶段独立汇总 · 历史重算" : caption;
-      button.textContent = opening ? "返回全景" : "阶段对照";
-      button.setAttribute("aria-expanded", String(opening));
-      if (opening && !host.childElementCount) mount();
-    };
-
+    if (!models.length) {
+      panel.remove();
+      return;
+    }
+    const host = panel.querySelector(".mix-compare");
     const asOf = periodEnd(period, grain);
     const percentage = value => Number.isFinite(value) ? (100 * value).toFixed(2) + "%" : "—";
     const points = value => {
@@ -162,6 +139,8 @@ window.MixComparison = (() => {
       if (value.reason && value.count == null && value.base == null) return `<small>${esc(value.reason)}</small>`;
       return `<b>${percentage(value.share)}</b><small>${quantity(value.count)} / ${quantity(value.base)}${value.reason ? " · " + esc(value.reason) : ""}</small>`;
     };
+
+    mount();
 
     function mount() {
       host.innerHTML = `<div class="mix-controls">
