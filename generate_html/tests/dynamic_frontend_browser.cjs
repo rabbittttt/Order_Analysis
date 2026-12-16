@@ -226,8 +226,15 @@ const server=http.createServer(async(req,res)=>{
     Array.from(node.childNodes).filter(child=>child.nodeType===Node.TEXT_NODE).map(child=>child.textContent).join('')
   ));
   const shares=await labelText('.stack-segment-label');
-  assert.deepStrictEqual(shares.sort(),['58%','60%','40%','100%','30%',...Array(10).fill('1%')].sort());
-  check('小于1%的电池包保留柱段和悬停明细',await battery.locator('rect[fill]').count()===shares.length+10
+  assert.deepStrictEqual(shares.sort(),['58%','60%','40%','100%','30%'].sort());
+  check('占比标签位于对应电池包柱段内',await battery.evaluate(chart=>{
+    const bars=new Map([...chart.querySelectorAll('rect[fill]')].map(bar=>[bar.textContent,bar.getBBox()]));
+    return [...chart.querySelectorAll('.stack-segment-label')].every(label=>{
+      const bar=bars.get(label.querySelector('title').textContent),box=label.getBBox();
+      return bar&&box.y>=bar.y&&box.y+box.height<=bar.y+bar.height;
+    });
+  }));
+  check('过窄的电池包保留柱段和悬停明细',await battery.locator('rect[fill]').count()===25
     &&await battery.locator('rect[fill] title').filter({hasText:'数量 9'}).count()===1);
   check('全期为零的容量不进入图例',!(await battery.locator('.channel-legend').innerText()).includes('130度'));
   const fillColors=await battery.locator('rect[fill]').evaluateAll(bars=>bars.map(bar=>getComputedStyle(bar).fill));

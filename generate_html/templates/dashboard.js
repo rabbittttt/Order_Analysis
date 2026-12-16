@@ -364,8 +364,8 @@
   };
   const batteryPalette=[
     ...stackedTrendPalette,
-    '#90D0B0','#F3A890','#B3B0E4','#EBD78D',
-    '#85C5CF','#E6A5CE','#BBD58D','#D6B49F','#CFD6E1'
+    '#74C8A0','#FB9981','#A09CE1','#E7C35A',
+    '#60B4BF','#E69BCA','#ACC968','#C09B82','#BCC3CE'
   ];
   const batteryColorsUsed=new Set();
   let nextBatteryShade=0;
@@ -1181,6 +1181,22 @@
     }
     return labels.map(label=>`<text class="chart-data-label ${label.css}" x="${x}" y="${label.y}" text-anchor="middle"><title>${label.tip}</title>${label.text}</text>`).join('');
   }
+  function renderBatteryLabels(labels,total,x,top){
+    // Keep each percentage inside its segment, even when the total crosses it.
+    const gap=19;
+    const markup=labels.map(({y,height,text,tip})=>{
+      if(height<17)return '';
+      const margin=Math.max(0,height/2-11);
+      const positions=[y,y+margin,y-margin];
+      const center=positions.find(pos=>!total||(
+        Math.abs(pos-total.lineY)>=10&&Math.abs(pos-(total.y-4))>=gap
+      ));
+      if(center==null)return '';
+      return `<text class="chart-data-label stack-segment-label" x="${x}" y="${center}" dominant-baseline="central" text-anchor="middle"><title>${tip}</title>${text}</text>`;
+    }).join('');
+    if(!total)return markup;
+    return markup+`<text class="chart-data-label total-label" x="${x}" y="${Math.max(top,total.y)}" text-anchor="middle"><title>${total.tip}</title>${total.text}</text>`;
+  }
   function renderMixTrend({periods,series,metric}){
     const g=channelChartGeometry(periods,series,false);
     // Older share-only payloads have values; they contain no quantity to display.
@@ -1217,7 +1233,7 @@
       const x=(i+.5)*g.step-barWidth/2,y=g.bottom-stacked[i]*plotHeight,height=share*plotHeight;
       const label=shareLabel(share);
       if(label){
-        labelsByPeriod[i].push({css:'stack-segment-label',y:y+height/2,text:label,tip:describe(item,i)});
+        labelsByPeriod[i].push({css:'stack-segment-label',y:y+height/2,height,text:label,tip:describe(item,i)});
       }
       return `<rect x="${x}" y="${y}" width="${barWidth}" height="${height}" fill="${seriesColor(item.name)}"><title>${describe(item,i)}</title></rect>`;
     }).join('')).join(''):'';
@@ -1240,7 +1256,9 @@
       const value=totals[i],lineY=channelKnown(value)?g.bottom-value/totalMax*plotHeight:null,total=lineY!=null?{
         css:'total-label',y:lineY-16,lineY,text:fmt(value),tip:totalDescription(i)
       }:null;
-      return renderMixLabels(shares,total,(i+.5)*g.step,labelTop,g.bottom-8,labelGap);
+      const x=(i+.5)*g.step;
+      if(combined)return renderBatteryLabels(shares,total,x,labelTop);
+      return renderMixLabels(shares,total,x,labelTop,g.bottom-8,labelGap);
     }).join('');
     const labels=periods.map((period,i)=>`<text class="channel-axis-label" x="${(i+.5)*g.step}" y="${g.bottom+20}" text-anchor="middle">${esc(String(period).replace(/^\d{4}-(\d{2}-\d{2})$/,'$1'))}</text>`).join('');
     const legend=series.map(item=>`<span><i style="background:${seriesColor(item.name)}"></i>${esc(item.name)}</span>`).join('')+(showTotals?'<span class="channel-total-key"><i aria-hidden="true"></i>总量（单）</span>':'');
