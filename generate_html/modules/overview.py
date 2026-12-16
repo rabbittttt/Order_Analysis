@@ -588,18 +588,39 @@ _BRIEF_SHEETS = {"留存大定": "大定选配比例", "大定": "大定选配�
 
 
 def _brief_windows(period, grain, cutoff, today):
-    """Anchor all reports to closed days at or before the selected period end."""
+    """Return inclusive current and comparison dates for this grain only."""
     start = _calendar_start(period, grain)
     if not cutoff or not start or start > today:
         return {}
-    length = {"day": 1, "week": 7, "month": monthrange(start.year, start.month)[1]}[grain]
-    end = min(start + timedelta(days=length - 1), cutoff, today - timedelta(days=1))
-    if end < min(start, today - timedelta(days=1)):
+    yesterday = today - timedelta(days=1)
+    last_closed = min(cutoff, yesterday)
+    if grain == "month":
+        if last_closed < start:
+            return {}
+        month_end = start.replace(day=monthrange(start.year, start.month)[1])
+        end = min(month_end, last_closed)
+        previous_end = start - timedelta(days=1)
+        previous_start = previous_end.replace(day=1)
+        if end == month_end:
+            return {"month": (start, end, previous_start, previous_end)}
+        through = previous_end.replace(day=min(end.day, previous_end.day))
+        return {"mtd": (start, end, previous_start, through)}
+
+    def vs_last_week(first, last):
+        return first, last, first - timedelta(days=7), last - timedelta(days=7)
+
+    if grain == "day":
+        # Preserve the latest closed day when an export includes today.
+        day = min(start, yesterday)
+        return {"day": vs_last_week(day, day)} if day <= last_closed else {}
+    end = min(start + timedelta(days=6), last_closed)
+    if grain != "week" or end < min(start, yesterday):
         return {}
     sunday = end - timedelta(days=(end.weekday() + 1) % 7)
-    windows = {"day": (end, 1), "week": (sunday, 7)}
-    if end != sunday:
-        windows["wtd"] = (end, end.weekday() + 1)
+    windows = {}
+    if start <= end < start + timedelta(days=6):
+        windows["wtd"] = vs_last_week(start, end)
+    windows["week"] = vs_last_week(sunday - timedelta(days=6), sunday)
     return windows
 
 
@@ -617,27 +638,34 @@ def _brief_values(series, metric, days):
     return values
 
 
-def _brief_pace(daily, metric, days, values, previous):
-    """Compare a single day with the preceding seven days, or align weekdays."""
+def _brief_pace(grain, daily, metric, days, values, previous):
+    """Use a daily baseline, aligned weekdays or comparable monthly means."""
     if values is None:
         return None
-    if len(days) == 1:
+    if grain == "day":
         end = date.fromisoformat(days[0])
         preceding = [(end - timedelta(days=i)).isoformat() for i in range(7, 0, -1)]
         total = _brief_count(daily, metric, preceding)
         return {"prior_mean": total / 7, "start": preceding[0], "end": preceding[-1]} if total is not None else None
     peak = max(values)
     result = {"mean": sum(values) / len(values), "days": len(values)}
-    if values.count(peak) == 1:
+    if len(values) > 1 and values.count(peak) == 1:
         result.update(peak=peak, peak_date=days[values.index(peak)])
     if previous is not None:
-        result["higher_days"] = sum(a > b for a, b in zip(values, previous))
+        if grain == "month":
+            result["previous_mean"] = sum(previous) / len(previous)
+        else:
+            result["higher_days"] = sum(a > b for a, b in zip(values, previous))
     return result
 
 
-def _brief_report(end, length, daily, models, children, sources):
-    days = tuple((end - timedelta(days=i)).isoformat() for i in reversed(range(length)))
-    base = tuple((end - timedelta(days=7 + i)).isoformat() for i in reversed(range(length)))
+def _brief_report(grain, window, daily, models, children, sources):
+    def dates(start, end):
+        return tuple((start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1))
+
+    start, end, base_start, base_end = window
+    days = dates(start, end)
+    base = dates(base_start, base_end)
 
     def pair(series, metric):
         return {key: _brief_count(series, metric, dates) for key, dates in (("current", days), ("previous", base))}
@@ -648,7 +676,7 @@ def _brief_report(end, length, daily, models, children, sources):
         previous = _brief_values(daily, metric, base)
         total = {"metric": metric, "current": sum(values) if values is not None else None,
                  "previous": sum(previous) if previous is not None else None, "sources": sources["subject"][metric],
-                 "pace": _brief_pace(daily, metric, days, values, previous)}
+                 "pace": _brief_pace(grain, daily, metric, days, values, previous)}
         counts = pair(daily, related)
         if counts["current"] is not None:
             total["related"] = {"metric": related, **counts, "sources": sources["subject"][related]}
@@ -723,13 +751,14 @@ def _overview_briefings(store, subject, daily, cutoff, today, grains, rolling_mo
         "models": {name: {m: read(name, m, series) for m in _BRIEF_METRICS} for name, series in models.items()},
         "children": [ref for name, series in child_series.items() for ref in read(name, "交车锁单", series)],
     }
-    cache, result = {}, {}
+    result = {}
     for grain, data in grains.items():
+        cache = {}
         for period in data["metrics_by_period"]:
             reports = {}
             for key, window in _brief_windows(period, grain, cutoff, today).items():
                 if window not in cache:
-                    cache[window] = _brief_report(*window, daily, models, child_series, sources)
+                    cache[window] = _brief_report(grain, window, daily, models, child_series, sources)
                 report = cache[window]
                 if any(total["current"] is not None for total in report["totals"]):
                     reports[key] = report

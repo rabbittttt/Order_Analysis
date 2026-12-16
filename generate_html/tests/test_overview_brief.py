@@ -38,10 +38,10 @@ class OverviewBriefTests(unittest.TestCase):
             week.append(["指标", "统计类型", "分类", "26WK01", "26WK02"])
             week.append([metric, "数量", "数量", 700, 360])
 
-    def reports(self, name="鸿蒙智行", kind="group"):
+    def reports(self, name="鸿蒙智行", kind="group", grain="week", period="26WK02"):
         board = OverviewModule().build(self.store, Subject("subject", name, kind))
         board = self.store.resolve_dashboard_sources(board)
-        return board.views["week"]["pages"]["26WK02"]["briefs"]
+        return board.views[grain]["pages"][period]["briefs"]
 
     def compose(self, reports, mode="wtd"):
         if not shutil.which("node"):
@@ -68,7 +68,10 @@ process.stdout.write(text);
         self.assertEqual((wtd["start"], wtd["end"]), ("2026-01-05", "2026-01-07"))
         self.assertEqual(reports["week"]["totals"][0]["current"], 700)
         self.assertIsNone(reports["week"]["totals"][0]["previous"])
-        self.assertEqual(reports["day"]["base_start"], "2025-12-31")
+        self.assertEqual(list(reports), ["wtd", "week"])
+        daily = self.reports(grain="day", period="2026-01-07")
+        self.assertEqual(list(daily), ["day"])
+        self.assertEqual(daily["day"]["base_start"], "2025-12-31")
         self.assertEqual(wtd["totals"][0]["previous"], 300)
         self.assertEqual(wtd["totals"][1]["current"], 75)
         self.assertTrue(wtd["totals"][1]["sources"][0]["sheet"].endswith("by天"))
@@ -103,19 +106,20 @@ process.stdout.write(text);
         self.assertEqual(order["related"]["current"], 75)
         self.assertEqual(lock["related"]["previous"], 9)
         self.assertEqual(lock["related"]["sources"][0]["file"], "锁单选配比例分析.xlsx")
-        self.assertEqual(reports["day"]["totals"][0]["pace"],
+        daily = self.reports(grain="day", period="2026-01-07")
+        self.assertEqual(daily["day"]["totals"][0]["pace"],
                          {"start": "2025-12-31", "end": "2026-01-06", "prior_mean": 78 / 7})
         text = self.compose(reports)
         self.assertIn("日均 14 单", text)
         self.assertIn("大定 75 单", text)
         self.assertIn("已交付 9 单", text)
-        self.assertIn("此前 7 天日均 11.14 单", self.compose(reports, "day"))
+        self.assertIn("此前 7 天日均 11.14 单", self.compose(daily, "day"))
 
     def test_missing_daily_values_do_not_create_averages_or_supplementary_zeroes(self):
         self.add("鸿蒙智行", [3] * 8 + [None, 5], [2] * 10)
-        reports = self.reports()
-        for mode in ("day", "wtd"):
-            row = reports[mode]["totals"][0]
+        daily = self.reports(grain="day", period="2026-01-07")
+        for report in (daily["day"], self.reports()["wtd"]):
+            row = report["totals"][0]
             self.assertIsNone(row["pace"])
             self.assertNotIn("related", row)
 
@@ -156,12 +160,51 @@ process.stdout.write(text);
 
     def test_window_is_cut_at_selected_end_export_cutoff_and_yesterday(self):
         today = date(2026, 1, 8)
+        daily = _brief_windows("2026-01-08", "day", today, today)
+        self.assertEqual(daily["day"][:2], (date(2026, 1, 7), date(2026, 1, 7)))
         windows = _brief_windows("26WK02", "week", date(2026, 1, 10), today)
-        self.assertEqual(windows["wtd"], (date(2026, 1, 7), 3))
-        self.assertEqual(windows["week"], (date(2026, 1, 4), 7))
+        self.assertEqual(windows["wtd"], (date(2026, 1, 5), date(2026, 1, 7),
+                                          date(2025, 12, 29), date(2025, 12, 31)))
+        self.assertEqual(windows["week"][:2], (date(2025, 12, 29), date(2026, 1, 4)))
         historical = _brief_windows("26WK01", "week", date(2026, 1, 7), today)
-        self.assertEqual(historical["day"], (date(2026, 1, 4), 1))
-        self.assertNotIn("wtd", historical)
-        self.assertEqual(_brief_windows("26-01", "month", date(2026, 1, 6), today)["wtd"],
-                         (date(2026, 1, 6), 2))
+        self.assertEqual(list(historical), ["week"])
+        self.assertEqual(_brief_windows("26-01", "month", date(2026, 1, 6), today),
+                         {"mtd": (date(2026, 1, 1), date(2026, 1, 6), date(2025, 12, 1), date(2025, 12, 6))})
         self.assertEqual(_brief_windows("26WK03", "week", date(2026, 1, 15), today), {})
+
+    def test_calendar_month_boundaries_and_shorter_previous_month(self):
+        for year, feb_end in ((2024, 29), (2025, 28)):
+            cutoff = date(year, 3, 31)
+            self.assertEqual(_brief_windows(f"{year}-03", "month", cutoff, cutoff),
+                             {"mtd": (date(year, 3, 1), date(year, 3, 30),
+                                      date(year, 2, 1), date(year, 2, feb_end))})
+            self.assertEqual(_brief_windows(f"{year}-02", "month", cutoff, cutoff),
+                             {"month": (date(year, 2, 1), date(year, 2, feb_end),
+                                        date(year, 1, 1), date(year, 1, 31))})
+            self.assertEqual(_brief_windows(f"{year}-03", "month", cutoff, date(year, 3, 1)), {})
+
+    def test_month_reports_use_previous_month_for_totals_pace_and_model_changes(self):
+        self.days = [date(2025, 12, 1) + timedelta(days=i) for i in range(65)]
+        self.add("鸿蒙智行", [10] * 31 + [20] * 31 + [30] * 3, [40] * 65)
+        self.add("问界 M6 2026款", [1] * 31 + [2] * 31 + [5] * 3, [5] * 65)
+        for book, metric in ((self.books["大定"], "净大定"), (self.books["锁单"], "交车锁单")):
+            sheet = book.create_sheet("鸿蒙智行by月")
+            sheet.append(["指标", "统计类型", "分类", "26-01", "26-02"])
+            sheet.append([metric, "数量", "数量", 9999, 9999])
+        complete = self.reports(grain="month", period="26-01")
+        self.assertEqual(list(complete), ["month"])
+        january = complete["month"]["totals"][0]
+        self.assertEqual((january["current"], january["previous"]), (620, 310))
+        self.assertEqual(january["changes"][0]["delta"], 31)
+        partial = self.reports(grain="month", period="26-02")
+        self.assertEqual(list(partial), ["mtd"])
+        february = partial["mtd"]["totals"][0]
+        self.assertEqual((february["current"], february["previous"]), (90, 60))
+        self.assertEqual(february["changes"][0]["delta"], 9)
+        self.assertEqual(february["pace"]["previous_mean"], 20)
+        for reports, mode in ((complete, "month"), (partial, "mtd")):
+            text = self.compose(reports, mode)
+            self.assertIn("经营月报", text)
+            self.assertIn("上月", text)
+            self.assertNotIn("周", text)
+            self.assertNotIn("9999", text)

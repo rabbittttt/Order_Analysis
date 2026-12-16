@@ -1,7 +1,9 @@
 // Pure text and clickable evidence use the same fragments for both delivery modes.
 window.OverviewBrief = (() => {
-  const modes = {day: "日报", week: "周报", wtd: "本周同期"};
-  const labels = {day: "经营日报", week: "经营周报", wtd: "经营周报（本周同期）"};
+  const modes = {day: "日报", wtd: "本周同期", week: "周报", mtd: "本月同期", month: "月报"};
+  const labels = {day: "经营日报", wtd: "经营周报（本周同期）", week: "经营周报",
+    mtd: "经营月报（本月同期）", month: "经营月报"};
+  const grainModes = {day: ["day"], week: ["wtd", "week"], month: ["mtd", "month"]};
   const span = (start, end) => start === end ? start : start + " 至 " + end;
   const decimal = value => Math.abs(value) > 0 && Math.abs(value) < 0.005
     ? "不足 0.01" : String(Number(Math.abs(value).toFixed(2)));
@@ -21,7 +23,7 @@ window.OverviewBrief = (() => {
       (delta > 0 ? "增长" : "下降") + " " + percent(delta / previous) + "。";
   }
 
-  function paceText(row) {
+  function paceText(row, mode) {
     const pace = row.pace;
     if (!pace) return "";
     if (pace.prior_mean != null) {
@@ -31,6 +33,12 @@ window.OverviewBrief = (() => {
       return "此前 7 天日均 " + decimal(pace.prior_mean) + " 单，" + comparison + "。";
     }
     const parts = ["日均 " + decimal(pace.mean) + " 单"];
+    if (pace.previous_mean != null) {
+      const diff = pace.mean - pace.previous_mean;
+      const base = mode === "mtd" ? "上月同期" : "上月";
+      parts.push(diff === 0 ? "与" + base + "日均持平" :
+        "较" + base + "日均" + direction(diff) + " " + decimal(diff) + " 单");
+    }
     if (pace.peak_date) parts.push(pace.peak_date.slice(5) + " 达到峰值 " + pace.peak + " 单");
     if (pace.higher_days != null) parts.push(pace.higher_days === 0 ? "各日均未超过上周同日" :
       (pace.days === pace.higher_days ? "每天均" : "有 " + pace.higher_days + " 天") + "高于上周同日");
@@ -52,13 +60,15 @@ window.OverviewBrief = (() => {
     const groups = report.totals.map(row => {
       const main = comparison(row, row.metric);
       const lines = [[main]];
-      const pace = paceText(row);
+      const pace = paceText(row, mode);
       if (pace) {
         const chart = {...main.chart};
         if (row.pace.prior_mean != null) {
           chart.start = row.pace.start;
           chart.end = row.pace.end;
           chart.bars = [[span(chart.start, chart.end) + " 日均", row.pace.prior_mean], [period, row.current]];
+        } else if (row.pace.previous_mean != null) {
+          chart.bars = [[base + " 日均", row.pace.previous_mean], [period + " 日均", row.pace.mean]];
         }
         lines.push([fragment(pace, chart.label + " · " + pace, row.sources, chart)]);
       }
@@ -212,8 +222,7 @@ window.OverviewBrief = (() => {
     });
   }
 
-  let preference;
-  function bind({reports, subject, grain, batch, isCurrent, openChart, toast}) {
+  function bind({reports, subject, grain, batch, isCurrent, openChart, toast, restoredMode}) {
     const host = document.createElement("section");
     host.className = "order-brief";
     host.setAttribute("aria-label", "经营摘要");
@@ -227,14 +236,14 @@ window.OverviewBrief = (() => {
     const caption = host.querySelector(".brief-tools>span");
     const preview = host.querySelector(".brief-preview");
     const current = () => host.isConnected && isCurrent();
-    const keys = Object.keys(modes).filter(key => reports[key]);
+    const keys = (grainModes[grain] || []).filter(key => reports[key]);
     if (!keys.length) {
+      tabs.hidden = true;
       copy.disabled = true;
       preview.textContent = "截至所选周期缺少完整日数据";
       return;
     }
-    const preferred = preference?.grain === grain ? preference.mode : (grain === "day" ? "day" : "week");
-    let mode = keys.includes(preferred) ? preferred : keys[0];
+    let mode = keys.includes(restoredMode) ? restoredMode : keys[0];
     for (const key of keys) {
       const tab = document.createElement("button");
       tab.type = "button";
@@ -244,7 +253,8 @@ window.OverviewBrief = (() => {
         if (!current()) return;
         clearChart();
         mode = key;
-        preference = {grain, mode};
+        // Remember a manual switch only for Back from a chart, never for a new filter selection.
+        try { history.replaceState({...history.state, briefMode:mode}, "", location.href); } catch {}
         render();
       };
       tabs.append(tab);

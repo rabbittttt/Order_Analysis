@@ -931,6 +931,7 @@
       const catalog = DATA, {grain, period} = state;
       window.OverviewBrief?.bind({
         reports: page.briefs, subject: subject().name, grain,
+        restoredMode: restoringReadingPosition ? history.state?.briefMode : null,
         batch: catalog.dataset_id || "离线 " + String(catalog.meta.generated_at).replace("T", " "),
         isCurrent: () => catalog === DATA && revision === pageRevision && subjectId === state.subject &&
           moduleId === state.module && grain === state.grain && period === state.period,
