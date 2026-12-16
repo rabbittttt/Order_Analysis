@@ -945,7 +945,7 @@
       if(item.kind==='structure_cards'){
         const hasBattery=items.some(section=>section.kind==='mix_combo_trend'&&section.title.startsWith('电池包'));
         const trends=structureTrends(view,state.period,hasBattery);
-        const comparison=renderSection({kind:'mix_comparison',title:'阶段对照',meta:'各阶段独立汇总 · 历史重算'},index);
+        const comparison=renderSection({kind:'mix_comparison',title:'阶段对照',meta:moduleLabels[state.module]+' · 历史重算'},index);
         return comparison+(trends.length?renderSection({...item,meta:'选配数量与占比趋势',data:trends},index):'');
       }
       const mixTrend=['order_mix','lock_mix','small_order_mix'].includes(state.module)&&['mix_trend','mix_combo_trend'].includes(item.kind);
