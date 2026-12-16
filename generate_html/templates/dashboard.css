@@ -3232,7 +3232,6 @@ button {
 }
 .order-brief {margin-bottom:16px;color:var(--ink)}
 .brief-tools {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
-.brief-tools h2 {margin:0;font-size:var(--font-section)}
 .brief-tools>span {display:flex;gap:2px 12px;flex-wrap:wrap;color:var(--muted);font-size:var(--font-caption)}
 .brief-tools>span span {white-space:nowrap}
 .brief-modes {margin-left:auto;display:flex;align-items:center;gap:3px;background:#f2f5f9;border-radius:10px;padding:3px}
@@ -3283,7 +3282,6 @@ button {
 @container (max-width:760px) {
   .brief-tools {gap:8px}
   .brief-tools>span {order:3;flex-basis:100%}
-  .brief-tools>span span:first-child {flex-basis:100%;font-weight:600}
   .brief-modes {margin-left:0}
   .brief-modes button {padding:8px}
   .brief-copy {margin-left:auto}
@@ -3296,7 +3294,35 @@ button {
   .brief-comparison,.order-brief,.brief-target {scroll-margin-top:58px}
   .brief-bar {gap:2px 10px;grid-template-columns:minmax(0,1fr) auto}
   .brief-bar>span {grid-column:1/-1}
-  .brief-modes {order:2}
   .brief-models {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 8px}
   .brief-models button {line-height:1.7}
+}
+
+/* The workbench owns the outer card and page scroll. Keep the frame content-sized. */
+html.workbench-brief,.workbench-brief body,.workbench-brief .app-shell,
+.workbench-brief .workspace,.workbench-brief #page {
+  display:block;height:auto;min-height:0;min-width:0;padding:0;overflow:visible;
+  background:transparent;scrollbar-gutter:auto;
+}
+.workbench-brief .topbar,.workbench-brief .topbar.quick-generation-wrapped {
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;position:static;
+  min-height:0;height:auto;padding:0;margin:0 0 10px;border:0;box-shadow:none;
+}
+.workbench-brief .topbar .brand {display:block;min-height:0;height:auto;margin-right:auto;padding:0}
+.workbench-brief .topbar .brand strong {font-size:17px;font-weight:650}
+.workbench-brief .brand-mark,.workbench-brief .module-bar,.workbench-brief #quickGenerations {display:none}
+.workbench-brief .topbar :is(.topbar-tools,.topbar-main,.topbar-end) {display:contents}
+.workbench-brief .topbar .filters {
+  min-width:0;width:min(100%,510px);grid-template-columns:minmax(0,1fr) 132px minmax(0,1fr);gap:8px;
+}
+.workbench-brief .topbar .filters label:first-child {grid-column:auto}
+.workbench-brief .topbar .filters select {min-width:0;width:100%}
+.workbench-brief .order-brief {padding:0;margin:0;border:0;border-radius:0;box-shadow:none}
+.workbench-brief .brief-tools>span {flex:1 1 420px}
+@media(max-width:760px) {
+  .workbench-brief .topbar .filters {width:100%;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .workbench-brief .topbar .filters label:first-child {grid-column:1/-1}
+  .workbench-brief .topbar .filters select,.workbench-brief .topbar .segments {height:44px}
+  .workbench-brief .brief-tools>span {flex-basis:100%}
+  .workbench-brief .brief-modes button,.workbench-brief .brief-copy {min-height:44px}
 }

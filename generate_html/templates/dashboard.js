@@ -23,6 +23,27 @@
     return restore(value.root);
   }
   const DYNAMIC = Boolean(window.ORDER_DASHBOARD_API_BASE);
+  const briefOnly = DYNAMIC && window.frameElement?.id === "order-brief-frame";
+  let pendingBrief, dashboardReady = false;
+  if (briefOnly) {
+    document.documentElement.classList.add("workbench-brief");
+    const heading = document.querySelector(".brand strong");
+    heading.setAttribute("role","heading");
+    heading.setAttribute("aria-level","2");
+    new ResizeObserver(() => {
+      const height = Math.ceil(document.body.getBoundingClientRect().height);
+      if (height && document.querySelector("#page > *")) {
+        parent.postMessage({type:"order-brief:size", height}, location.origin);
+      }
+    }).observe(document.body);
+  } else if (DYNAMIC && document.documentElement.classList.contains("planhub-embedded")) {
+    // The frame load event may precede the first catalog request completing.
+    window.addEventListener("message", event => {
+      if (event.origin !== location.origin || event.source !== parent || event.data?.type !== "order-brief:open") return;
+      if (dashboardReady) void openBriefChart(event.data.selection);
+      else pendingBrief = event.data.selection;
+    });
+  }
   let DATA;
   function apiUrl(path, params = {}) {
     const base = new URL(window.ORDER_DASHBOARD_API_BASE || 'api/', document.baseURI);
@@ -65,7 +86,7 @@
   DATA.dashboard_blocks=window.DASHBOARD_BLOCKS_B64||DATA.dashboard_blocks||{};
   window.DASHBOARD_DATA = DATA;
   function updatePageTitle(){
-    const title=DATA.config.title || "订单分析";
+    const title=briefOnly ? "经营摘要" : DATA.config.title || "订单分析";
     document.title=title;
     document.querySelector(".brand strong").textContent=title;
   }
@@ -657,6 +678,7 @@
   }
   const moduleAvailable=(item,moduleId)=>!!item?.modules.includes(moduleId);
   function syncUrl(mode="replace"){
+    if (briefOnly) return;
     try{
       const url=new URL(location.href),params=url.searchParams;
       params.set("subject",state.subject||"");params.set("module",state.module);
@@ -735,6 +757,15 @@
   async function ensureState(){
     const revision=ensureState.revision=(ensureState.revision||0)+1;
     let item=subject();
+    if (briefOnly) {
+      if (!moduleAvailable(item,"overview")) item=DATA.subjects.find(entry=>moduleAvailable(entry,"overview"));
+      if (!item) {
+        $("#page").innerHTML="<p>暂无经营摘要</p>";
+        return false;
+      }
+      state.subject=item.id;
+      state.module="overview";
+    }
     if(!moduleAvailable(item,state.module))state.module=item.modules.find(id=>id!=="raw"&&moduleAvailable(item,id))||"raw";
     if(state.module==="raw")return true;
     const subjectId=state.subject,moduleId=state.module;
@@ -757,7 +788,7 @@
   }
   function renderSubjectSelect(){
     const order=[["group","集团"],["brand","品牌"],["generation","代际"]];
-    const subjects=DATA.subjects;
+    const subjects=briefOnly ? DATA.subjects.filter(item=>moduleAvailable(item,"overview")) : DATA.subjects;
     $("#subjectSelect").innerHTML=order.map(([type,label])=>`<optgroup label="${label}">${subjects.filter(item=>item.type===type).map(item=>`<option value="${item.id}">${esc(item.name)}</option>`).join("")}</optgroup>`).join("");
     $("#subjectSelect").value=state.subject;
   }
@@ -859,11 +890,28 @@
     });
   }
   let briefRequest = 0;
-  async function openBriefChart(item, report, button) {
-    const request = ++briefRequest, catalog = DATA, revision = pageRevision;
-    const origin = {subject:state.subject, grain:state.grain, period:state.period};
+  async function openBriefChart(selection) {
+    const request = ++briefRequest;
+    if (!selection) return;
+    if (selection.batch !== DATA.dataset_id) await synchronizeDataset();
+    if (request !== briefRequest) return;
+    const catalog = DATA, revision = navigationRevision;
+    const source = DATA.subjects.find(entry => entry.id === selection.subject);
+    if (!moduleAvailable(source, "overview") || selection.batch !== DATA.dataset_id) {
+      showToast("订单批次已变化，请返回工作台重新选择"); return;
+    }
+    const {grain, period, mode, index} = selection;
+    let board;
+    try { board = await getDashboard(source.id, "overview"); }
+    catch (error) { showToast(error.message); return; }
+    if (request !== briefRequest || catalog !== DATA || revision !== navigationRevision) return;
+    const report = board?.views?.[grain]?.pages?.[period]?.briefs?.[mode];
+    if (!report?.totals || !Number.isInteger(index)) return;
+    const result = window.OverviewBrief.compose(source.name, mode, report, selection.batch);
+    const item = window.OverviewBrief.chartItems(result)[index];
+    if (!item) return;
     const {chart} = item;
-    const owner = chart.name ? DATA.subjects.find(entry => entry.name === chart.name) : subject();
+    const owner = chart.name ? DATA.subjects.find(entry => entry.name === chart.name) : source;
     let sectionIndex = -1, destination;
     if (moduleAvailable(owner, "overview") && chart.kind !== "models") {
       try {
@@ -885,31 +933,22 @@
         // The report itself still contains the verified comparison and sources.
       }
     }
-    if (request !== briefRequest || !button.isConnected || catalog !== DATA || pageRevision !== revision ||
-        state.module !== "overview" || Object.keys(origin).some(k => origin[k] !== state[k])) return;
-    const changed = destination && Object.keys(destination).some(k => destination[k] !== state[k]);
-    const originalUrl = location.href;
-    if (changed) {
-      rememberReadingPosition();
-      Object.assign(state, destination);
+    if (request !== briefRequest || catalog !== DATA || revision !== navigationRevision) return;
+    const target = {module:"overview", ...(destination || {subject:source.id, grain, period})};
+    if (Object.keys(target).some(k => target[k] !== state[k])) {
+      Object.assign(state, target);
       const nextRevision = navigationRevision + 1;
       await renderAll();
-      if (navigationRevision !== nextRevision || catalog !== DATA || state.module !== "overview" ||
-          Object.keys(destination).some(k => destination[k] !== state[k])) return;
-      syncUrl("push");
+      if (request !== briefRequest || navigationRevision !== nextRevision || catalog !== DATA ||
+          Object.keys(target).some(k => target[k] !== state[k])) return;
+      syncUrl("replace");
     }
     const panel = destination && document.querySelector('#page [data-overview-index="' + sectionIndex + '"]');
     if (!document.querySelector("#page .sections")) return;
     window.OverviewBrief.showChart({
       item, report, panel,
       jump:source => { rememberReadingPosition(); jumpToSource(source); },
-      back:async () => {
-        if (changed && originalUrl !== location.href) { history.back(); return; }
-        if (changed) { Object.assign(state, origin); await renderAll(); }
-        const target = button.isConnected ? button : document.querySelector("#page .brief-modes [aria-pressed=true]");
-        target?.focus({preventScroll:true});
-        target?.closest(".order-brief")?.scrollIntoView({block:"start", behavior:"instant"});
-      }
+      back:() => parent.postMessage({type:"order-brief:back"}, location.origin)
     });
   }
   async function renderPage(){
@@ -922,22 +961,23 @@
     if(revision!==pageRevision||moduleId!==state.module||subjectId!==state.subject)return;
     if(!board||!page){$("#page").innerHTML=`<div class="empty-page">当前主体暂无该分析</div>`;return}
     channelPanelData.clear();
+    if (briefOnly) {
+      const catalog = DATA, {grain, period} = state;
+      window.OverviewBrief.bind({
+        reports: page.briefs || {}, subject: subject().name, grain, batch: catalog.dataset_id,
+        isCurrent: () => catalog === DATA && revision === pageRevision && subjectId === state.subject &&
+          moduleId === state.module && grain === state.grain && period === state.period,
+        openChart: (mode, index) => parent.postMessage({type:"order-brief:open",
+          selection:{batch:catalog.dataset_id, subject:subjectId, grain, period, mode, index}}, location.origin),
+        toast: showToast
+      });
+      return;
+    }
     $("#page").innerHTML=`${renderKpis(page.kpis)}<div class="sections">${renderSections(page.sections,board.views[state.grain])}</div>`;
     bindRhythmCharts();
     bindChannelPanels();
     bindSkuHeatmaps();
     bindTrendAnnotations(page.sections);
-    if (moduleId === "overview" && page.briefs) {
-      const catalog = DATA, {grain, period} = state;
-      window.OverviewBrief?.bind({
-        reports: page.briefs, subject: subject().name, grain,
-        restoredMode: restoringReadingPosition ? history.state?.briefMode : null,
-        batch: catalog.dataset_id || "离线 " + String(catalog.meta.generated_at).replace("T", " "),
-        isCurrent: () => catalog === DATA && revision === pageRevision && subjectId === state.subject &&
-          moduleId === state.module && grain === state.grain && period === state.period,
-        openChart: openBriefChart, toast: showToast
-      });
-    }
     window.MixComparison?.bind({
       subjects: DATA.subjects, subject: subject(), moduleId, grain: state.grain, period: state.period,
       getDashboard, jumpToSource, esc, fmt
@@ -1842,10 +1882,15 @@
     finally{syncBusy=false;}
   }
   await init();
+  dashboardReady = true;
+  if (pendingBrief) {
+    void openBriefChart(pendingBrief);
+    pendingBrief = null;
+  }
   if(DYNAMIC){
     let checkingAnnotations=false;
     async function pollAnnotations(){
-      if(checkingAnnotations||!dashboardVisible())return;
+      if(briefOnly||checkingAnnotations||!dashboardVisible())return;
       checkingAnnotations=true;
       try{await refreshSharedAnnotations();}catch{}finally{checkingAnnotations=false;}
     }

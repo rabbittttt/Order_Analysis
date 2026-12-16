@@ -123,7 +123,7 @@ process.stdout.write(text);
             self.assertIsNone(row["pace"])
             self.assertNotIn("related", row)
 
-    def test_brand_models_by_units_each_direction_and_aggregate_exclusion(self):
+    def test_brand_models_rank_by_rate_excluding_zero_base_and_aggregates(self):
         self.add("问界", [100] * 7 + [120] * 3, [50] * 7 + [60] * 3)
         for name, base, current in (("M5", 0, 5), ("M6", 200, 210), ("M7", 1, 2),
                                     ("M8", 40, 30), ("M9", 30, 20), ("M10", 15, 14),
@@ -133,8 +133,12 @@ process.stdout.write(text);
         results = self.reports("问界", "brand")["wtd"]
         changes = results["totals"][0]["changes"]
         self.assertEqual(results["totals"][0]["models"], {"count": 6, "up": 3, "down": 3})
-        self.assertEqual([entry["delta"] for entry in changes], [30, 15, -30, -30])
-        self.assertEqual([entry["name"].split()[1] for entry in changes], ["M6", "M5", "M8", "M9"])
+        self.assertEqual([entry["rate"] for entry in changes], [1, .05, -1 / 3, -.25])
+        self.assertEqual([entry["name"].split()[1] for entry in changes], ["M7", "M6", "M9", "M8"])
+        text = self.compose({"wtd": results})
+        self.assertIn("问界 M7 2026款 增长 100%，问界 M6 2026款 增长 5%", text)
+        self.assertIn("问界 M9 2026款 下降 33.33%，问界 M8 2026款 下降 25%", text)
+        self.assertNotIn("问界 M5", text)
         self.assertEqual(results["totals"][1]["changes"], [])
         self.assertEqual(results["shares"], [])
 

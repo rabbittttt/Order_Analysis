@@ -692,12 +692,16 @@ def _brief_report(grain, window, daily, models, children, sources):
                 if key not in comparable or year > comparable[key][0]:
                     comparable[key] = year, {"name": name, **counts, "delta": counts["current"] - counts["previous"],
                                              "sources": sources["models"][name][metric]}
-        changes = sorted((row for _, row in comparable.values()), key=lambda row: (-abs(row["delta"]), row["name"]))
-        rises = [row for row in changes if row["delta"] > 0]
-        drops = [row for row in changes if row["delta"] < 0]
-        total["changes"] = rises[:2] + drops[:2]
+        # Zero-base launches count towards the distribution but have no growth rate.
+        rows = [row for _, row in comparable.values()]
+        ranked = [{**row, "rate": row["delta"] / row["previous"]} for row in rows
+                  if _comparable_ranking_counts(row["current"], row["previous"]) and row["delta"]]
+        ranked.sort(key=lambda row: (-abs(row["rate"]), row["name"]))
+        total["changes"] = ([row for row in ranked if row["rate"] > 0][:2] +
+                            [row for row in ranked if row["rate"] < 0][:2])
         if comparable:
-            total["models"] = {"count": len(comparable), "up": len(rises), "down": len(drops)}
+            total["models"] = {"count": len(rows), "up": sum(row["delta"] > 0 for row in rows),
+                               "down": sum(row["delta"] < 0 for row in rows)}
         totals.append(total)
 
     # Same denominator as the overview donut, before redistributing display counts.

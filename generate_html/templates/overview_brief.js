@@ -1,4 +1,4 @@
-// Pure text and clickable evidence use the same fragments for both delivery modes.
+// The workbench text and order chart links share the same report fragments.
 window.OverviewBrief = (() => {
   const modes = {day: "日报", wtd: "本周同期", week: "周报", mtd: "本月同期", month: "月报"};
   const labels = {day: "经营日报", wtd: "经营周报（本周同期）", week: "经营周报",
@@ -82,14 +82,15 @@ window.OverviewBrief = (() => {
           bars: [["增长", up], ["下降", down], ["持平", flat]]
         })]);
       }
-      if (row.changes.length) lines.push(row.changes.map((item, i) => {
+      // Old batches only carry the largest absolute changes, which cannot form a rate ranking.
+      const changes = row.changes.filter(item => Number.isFinite(item.rate));
+      if (changes.length) lines.push(changes.map((item, i) => {
         const part = comparison(item, row.metric, item.name);
-        const delta = item.previous === 0 ? "从零增至 " + item.current :
-          direction(item.delta) + " " + Math.abs(item.delta);
-        part.text = (i === 0 ? row.metric + "方面，" : "") + item.name + " " + delta + " 单" +
-          (i === row.changes.length - 1 ? "。" : "，");
+        const change = (item.rate > 0 ? "增长 " : "下降 ") + percent(item.rate);
+        part.text = (i === 0 ? row.metric + "方面，" : "") + item.name + " " + change +
+          (i === changes.length - 1 ? "。" : "，");
         part.model = item.name;
-        part.delta = item.delta;
+        part.rate = item.rate;
         return part;
       }));
       if (row.related) lines.push([comparison(row.related, row.related.metric, null, "history")]);
@@ -222,15 +223,15 @@ window.OverviewBrief = (() => {
     });
   }
 
-  function bind({reports, subject, grain, batch, isCurrent, openChart, toast, restoredMode}) {
+  function bind({reports, subject, grain, batch, isCurrent, openChart, toast}) {
     const host = document.createElement("section");
     host.className = "order-brief";
     host.setAttribute("aria-label", "经营摘要");
-    host.innerHTML = `<div class="brief-tools"><h2>经营摘要</h2><span></span>
+    host.innerHTML = `<div class="brief-tools"><span></span>
       <div class="brief-modes" role="group" aria-label="摘要周期"></div>
       <button type="button" class="panel-source brief-copy">复制正文</button></div>
       <div class="brief-preview" aria-live="polite"></div>`;
-    document.querySelector("#page").prepend(host);
+    document.querySelector("#page").replaceChildren(host);
     const tabs = host.querySelector(".brief-modes");
     const copy = host.querySelector(".brief-copy");
     const caption = host.querySelector(".brief-tools>span");
@@ -243,7 +244,7 @@ window.OverviewBrief = (() => {
       preview.textContent = "截至所选周期缺少完整日数据";
       return;
     }
-    let mode = keys.includes(restoredMode) ? restoredMode : keys[0];
+    let mode = keys[0];
     for (const key of keys) {
       const tab = document.createElement("button");
       tab.type = "button";
@@ -251,10 +252,7 @@ window.OverviewBrief = (() => {
       tab.dataset.briefMode = key;
       tab.onclick = () => {
         if (!current()) return;
-        clearChart();
         mode = key;
-        // Remember a manual switch only for Back from a chart, never for a new filter selection.
-        try { history.replaceState({...history.state, briefMode:mode}, "", location.href); } catch {}
         render();
       };
       tabs.append(tab);
@@ -264,13 +262,14 @@ window.OverviewBrief = (() => {
       const result = compose(subject, mode, report, batch);
       for (const tab of tabs.children) tab.setAttribute("aria-pressed", String(tab.dataset.briefMode === mode));
       caption.replaceChildren();
-      for (const text of [subject, "本期 " + span(report.start, report.end), "基期 " + span(report.base_start, report.base_end)]) {
+      for (const text of ["本期 " + span(report.start, report.end), "基期 " + span(report.base_start, report.base_end)]) {
         const label = document.createElement("span");
         label.textContent = text;
         caption.append(label);
       }
       caption.title = "日表汇总 · 历史重算 · 批次 " + batch;
       preview.replaceChildren();
+      const items = chartItems(result);
       const group = (lines, className) => {
         const section = document.createElement("div");
         section.className = className;
@@ -282,16 +281,16 @@ window.OverviewBrief = (() => {
             if (item.model) {
               p.className = "brief-models";
               const change = document.createElement("b");
-              change.textContent = (item.delta > 0 ? "+" : "−") + Math.abs(item.delta) + " 单";
-              change.className = item.delta > 0 ? "brief-up" : "brief-down";
+              change.textContent = (item.rate > 0 ? "+" : "−") + percent(item.rate);
+              change.className = item.rate > 0 ? "brief-up" : "brief-down";
               part.append(item.model + " ", change);
               part.setAttribute("aria-label", item.chart.metric + " · " + item.model + " " +
-                direction(item.delta) + " " + Math.abs(item.delta) + " 单");
+                (item.rate > 0 ? "增长 " : "下降 ") + percent(item.rate));
             } else part.textContent = item.text;
             part.title = item.evidence;
             part.dataset.briefChart = item.chart.kind;
             part.onclick = () => {
-              if (current()) openChart(item, report, part);
+              if (current()) openChart(mode, items.indexOf(item));
             };
             p.append(part);
           }
@@ -308,5 +307,9 @@ window.OverviewBrief = (() => {
     }
     render();
   }
-  return {bind, compose, showChart};
+  // Both views resolve a link against the same immutable report, without sending business data to the portal.
+  function chartItems(result) {
+    return result.groups.flat(2).concat(result.shares.flat());
+  }
+  return {bind, compose, showChart, chartItems};
 })();
