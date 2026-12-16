@@ -23,7 +23,10 @@ const batterySection={
     ...Array.from({length:9},(_,i)=>({name:`${41+i}度`,shares:[.001,0,.01],counts:[1,0,12]}))
   ]}
 };
-const batteryView={periods:['26WK46'],default_period:'26WK46',pages:{'26WK46':{kpis:[],sections:[batterySection]}}};
+const batteryView={periods:batteryPeriods,default_period:'26WK46',pages:Object.fromEntries(batteryPeriods.map(period=>
+  [period,{kpis:[],sections:[batterySection,{kind:'structure_cards',title:'选配结构全景',data:[
+    {name:'动力',rows:[{label:'纯电',share:1,count:10}]},{name:'电池包',rows:[]}
+  ]}]}]))};
 let shell=fs.readFileSync(path.join(root,'templates/dashboard.html'),'utf8').replace('<script>window.DASHBOARD_DATA_B64="__DASHBOARD_DATA__";</script>','<script>window.ORDER_DASHBOARD_API_BASE="api/";</script>').replace('__DASHBOARD_RAW__','{}').replace('__DASHBOARD_BLOCKS__','{}').replace('__DASHBOARD_CSS__',()=>fs.readFileSync(path.join(root,'templates/dashboard.css'),'utf8')).replace('__DASHBOARD_JS__',()=>fs.readFileSync(path.join(root,'templates/dashboard.js'),'utf8')).replace('__TREND_ANNOTATIONS_JS__',()=>fs.readFileSync(path.join(root,'templates/trend_annotations.js'),'utf8')).replace('__BRAND_LOGO__','data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost'),p=url.pathname;requests.push({path:p,query:Object.fromEntries(url.searchParams),method:req.method});
@@ -220,8 +223,12 @@ const server=http.createServer(async(req,res)=>{
     });
   }));
   await page.goto(base+'?subject=m&module=order_mix&grain=week');
-  const battery=page.locator('[data-section-kind="mix_combo_trend"]');
+  const battery=page.locator('.structure-grid .structure-card').filter({has:page.getByRole('heading',{name:'电池包',exact:true})});
   await battery.waitFor();
+  assert.deepStrictEqual(await page.locator('#page .panel-head h2').allTextContents(),['选配结构全景','阶段对照']);
+  check('电池包与动力并列在全景中，阶段对照排在全景后',await battery.count()===1
+    &&await page.locator('.structure-grid .structure-card').count()===2
+    &&await page.locator('[data-section-kind="mix_combo_trend"]').count()===0);
   const labelText=selector=>battery.locator(selector).evaluateAll(nodes=>nodes.map(node=>
     Array.from(node.childNodes).filter(child=>child.nodeType===Node.TEXT_NODE).map(child=>child.textContent).join('')
   ));

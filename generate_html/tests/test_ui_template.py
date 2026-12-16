@@ -204,15 +204,23 @@ const periods=['26WK51','26WK52','26WK53','27WK01','27WK02'];
 const pages=Object.fromEntries(periods.map((p,i)=>[p,{sections:[{kind:'structure_cards',data:[
  {name:'版本',rows:versions[i]},{name:'电池包',rows:[{label:'80度',share:1,count:10}]}
 ]}]}]));
-const trends=structureTrends({periods,pages},'27WK01',true);
-assert.deepEqual(trends.map(row=>row.dimension),['版本']);
+const battery={periods:periods.slice(1),series:[
+  {name:'80度',shares:[1,0,null,.5],counts:[20,0,null,6]},
+  {name:'100度',shares:[0,1,null,.5],counts:[0,10,null,6]}
+]};
+const trends=structureTrends({periods,pages},'27WK01',battery);
+assert.deepEqual(trends.map(row=>row.dimension),['版本','电池包']);
+assert.deepEqual(trends[1].periods,periods.slice(0,4));
+assert.deepEqual(trends[1].series[0].shares,[null,1,0,null]);
+assert.deepEqual(trends[1].series[0].counts,[null,20,0,null]);
+assert.deepEqual(mixPeriodTotals(trends[1].periods,trends[1].series),[null,20,10,null]);
 const group=trends[0];
 assert.deepEqual(group.periods,periods.slice(0,4));
 assert.deepEqual(group.series.map(row=>row.name),['A','B','C']);
 assert.deepEqual(group.series[0].counts,[7,4,null,null]);
 assert.deepEqual(group.series[1].shares,[.3,.8,.7,null]);
 assert.deepEqual(mixPeriodTotals(group.periods,group.series),[10,20,null,0]);
-assert.equal(structureTrends({periods,pages},'26WK51',false).length,2);
+assert.deepEqual(structureTrends({periods,pages},'26WK51')[1].series[0].counts,[10]);
 const assigned=optionColor('A','版本');
 assert.notEqual(assigned,optionColor('B','版本'));
 assert.equal(assigned,optionColor('A','版本'));

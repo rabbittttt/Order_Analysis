@@ -941,16 +941,18 @@
     items=state.module==='launch_rhythm'?injectLaunchDateRows(items||[]):(items||[]);
     const rankingIndex=state.module==='cancellation'?items.findIndex(item=>item.kind==='bars'&&item.title==='选配退订率排行'):-1;
     const trendIndex=rankingIndex>=0?items.findIndex(item=>item.kind==='daily_cancel'):-1;
+    const panorama=items.find(item=>item.kind==='structure_cards');
+    const battery=panorama&&items.find(item=>item.kind==='mix_combo_trend'&&item.title.startsWith('电池包'));
     return items.map((item,index)=>{
-      if(item.kind==='structure_cards'){
-        const hasBattery=items.some(section=>section.kind==='mix_combo_trend'&&section.title.startsWith('电池包'));
-        const trends=structureTrends(view,state.period,hasBattery);
-        const comparison=renderSection({kind:'mix_comparison',title:'阶段对照',meta:moduleLabels[state.module]+' · 历史重算'},index);
-        return comparison+(trends.length?renderSection({...item,meta:'选配数量与占比趋势',data:trends},index):'');
+      if(item===battery)return '';
+      if(item===panorama){
+        const trends=structureTrends(view,state.period,battery?.data);
+        const overview=trends.length?renderSection({...item,meta:'选配数量与占比趋势',data:trends},index):'';
+        return overview+renderSection({kind:'mix_comparison',title:'阶段对照',meta:moduleLabels[state.module]+' · 历史重算'},index);
       }
       const mixTrend=['order_mix','lock_mix','small_order_mix'].includes(state.module)&&['mix_trend','mix_combo_trend'].includes(item.kind);
       if(mixTrend&&['内饰颜色 · 数量与占比','内饰颜色数量趋势','内饰颜色占比趋势'].includes(item.title))return '';
-      if(mixTrend&&['电池包度数 · 数量与占比','电池包度数占比趋势'].includes(item.title))item={...item,width:'full'};
+      if(mixTrend&&panorama&&item.title==='电池包度数占比趋势')return '';
       if(trendIndex>=0&&index===rankingIndex)return '';
       const ranking=index===trendIndex?items[rankingIndex]:null;
       const appendix=ranking?`<section class="cancel-ranking" aria-label="${esc(ranking.title)}"><div class="cancel-ranking-head"><div><h3>${esc(ranking.title)}</h3><span>${esc(ranking.meta)}</span></div>${renderPanelSource(ranking,rankingIndex)}</div>${renderBars(ranking.data)}</section>`:'';
@@ -1339,15 +1341,15 @@
       `<section class="structure-card"><h3>${esc(trend.dimension)}</h3>${renderMixTrend(trend)}</section>`);
     return `<div class="structure-grid">${cards.join("")}</div>`;
   }
-  function structureTrends(view,period,hasBattery){
+  function structureTrends(view,period,battery){
     // Rows are ranked separately each period. Join by option name, never by row number.
     const periods=view.periods.slice(0,view.periods.indexOf(period)+1);
     const dimensions=new Map();
     periods.forEach((key,index)=>{
       const groups=view.pages[key]?.sections.find(section=>section.kind==='structure_cards')?.data||[];
       for(const {name,rows} of groups){
-        if(hasBattery&&name==='电池包')continue;
         if(!dimensions.has(name))dimensions.set(name,new Map());
+        if(battery&&name==='电池包')continue;
         const options=dimensions.get(name);
         for(const row of rows){
           if(!options.has(row.label)){
@@ -1359,6 +1361,13 @@
         }
       }
     });
+    // The battery series retains zero rows omitted from the per-period option list.
+    if(battery){
+      const columns=new Map(battery.periods.map((key,i)=>[key,i]));
+      const align=values=>periods.map(key=>values?.[columns.get(key)]??null);
+      dimensions.set('电池包',new Map(battery.series.map(({name,shares,counts})=>
+        [name,{name,shares:align(shares),counts:align(counts)}])));
+    }
     return [...dimensions].filter(([,options])=>options.size).map(([dimension,options])=>
       ({dimension,periods,series:[...options.values()]}));
   }
