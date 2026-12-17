@@ -916,9 +916,10 @@
     if (moduleAvailable(owner, "overview") && chart.kind !== "models") {
       try {
         const board = await getDashboard(owner.id, "overview");
-        // Brief totals always come from daily exports. Never replace a partial
-        // week with a full week or silently fall back to the latest period.
-        const page = board?.views?.day?.pages?.[report.end];
+        // Open the source grain and selected period, never the latest page.
+        const sourceGrain = report.month_period ? "month" : "day";
+        const sourcePeriod = report.month_period || report.end;
+        const page = board?.views?.[sourceGrain]?.pages?.[sourcePeriod];
         sectionIndex = page?.sections?.findIndex(section => {
           if (chart.kind === "history") return section.kind === "history_table";
           if (chart.kind === "share") {
@@ -926,9 +927,9 @@
               section.data.rows.some(row => row.label === chart.member && Math.abs(row.share * 100 - chart.bars[1][1]) < 1e-6);
           }
           return section.kind === "stacked_trend" && section.title.endsWith(chart.metric + "趋势") &&
-            section.data.periods.includes(report.end);
+            section.data.periods.includes(sourcePeriod);
         }) ?? -1;
-        if (sectionIndex >= 0) destination = {subject:owner.id, grain:"day", period:report.end};
+        if (sectionIndex >= 0) destination = {subject:owner.id, grain:sourceGrain, period:sourcePeriod};
       } catch {
         // The report itself still contains the verified comparison and sources.
       }

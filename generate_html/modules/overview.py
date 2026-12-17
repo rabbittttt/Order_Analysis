@@ -685,31 +685,43 @@ def _brief_pace(grain, daily, metric, days, values, previous):
     return result
 
 
-def _brief_report(grain, window, daily, models, children, sources):
+def _brief_report(grain, window, series, models, children, sources, *, month_period=None):
     def dates(start, end):
         return tuple((start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1))
 
     start, end, base_start, base_end = window
-    days = dates(start, end)
-    base = dates(base_start, base_end)
+    if month_period:
+        # One value per calendar month. Never compare a partial export to a full month.
+        days = (start.isoformat(),)
+        base = (base_start.isoformat(),) if end.day == monthrange(start.year, start.month)[1] else ()
+    else:
+        days, base = dates(start, end), dates(base_start, base_end)
 
-    def pair(series, metric):
-        return {key: _brief_count(series, metric, dates) for key, dates in (("current", days), ("previous", base))}
+    def samples(data, metric, keys):
+        # Other sheets in the same workbook may retain years while this sheet
+        # only retains the latest 14 or 90 days. Those missing months aren't zero.
+        if not keys or (grain == "month" and not all(key in data.get(metric, {}) for key in keys)):
+            return None
+        return _brief_values(data, metric, keys)
+
+    def pair(data, metric):
+        return {key: sum(values) if (values := samples(data, metric, keys)) is not None else None
+                for key, keys in (("current", days), ("previous", base))}
 
     totals = []
     for metric, related in _BRIEF_METRICS.items():
-        values = _brief_values(daily, metric, days)
-        previous = _brief_values(daily, metric, base)
+        values = samples(series, metric, days)
+        previous = samples(series, metric, base)
         total = {"metric": metric, "current": sum(values) if values is not None else None,
                  "previous": sum(previous) if previous is not None else None, "sources": sources["subject"][metric],
-                 "pace": _brief_pace(grain, daily, metric, days, values, previous)}
-        counts = pair(daily, related)
+                 "pace": None if month_period else _brief_pace(grain, series, metric, days, values, previous)}
+        counts = pair(series, related)
         if counts["current"] is not None:
             total["related"] = {"metric": related, **counts, "sources": sources["subject"][related]}
         comparable = {}
         if total["current"] is not None and total["previous"] is not None:
-            for name, series in models.items():
-                counts = pair(series, metric)
+            for name, model in models.items():
+                counts = pair(model, metric)
                 if None in counts.values() or not any(counts.values()):
                     continue
                 match = MODEL_YEAR_PATTERN.search(name)
@@ -745,15 +757,17 @@ def _brief_report(grain, window, daily, models, children, sources):
                         shares.append({**row, "current_base": current, "previous_base": previous,
                                        "delta": delta * 100, "sources": sources["children"]})
                 shares.sort(key=lambda item: -abs(item["delta"]))
-    return {"start": days[0], "end": days[-1], "base_start": base[0], "base_end": base[-1],
-            "totals": totals, "shares": shares[:2]}
+    report = {"start": start.isoformat(), "end": end.isoformat(),
+              "base_start": base_start.isoformat() if base else None,
+              "base_end": base_end.isoformat() if base else None,
+              "totals": totals, "shares": shares[:2]}
+    if month_period:
+        report["month_period"] = month_period
+    return report
 
 
-def _overview_briefings(store, subject, daily, cutoff, today, grains, rolling_models):
-    """Build each distinct window once. The dashboard packer shares repeated report objects."""
-    if not cutoff:
-        return {}
-    children = _lock_child_names(store, subject, "day") if subject.type in ("group", "brand") else []
+def _brief_inputs(store, subject, grain, series, rolling_models):
+    children = _lock_child_names(store, subject, grain) if subject.type in ("group", "brand") else []
     if subject.type in ("group", "brand"):
         # Each metric can have different available detail sheets. Resolve the latest
         # comparable year inside the report window, never from a future launch.
@@ -764,10 +778,14 @@ def _overview_briefings(store, subject, daily, cutoff, today, grains, rolling_mo
         models = {name: {} for name in aggregate_members(subject.name)}
 
     def read(name, metric, series):
-        found = store.find_subject_sheet(_BRIEF_SHEETS[metric], name, "day")
+        found = store.find_subject_sheet(_BRIEF_SHEETS[metric], name, grain)
         if not found:
             return []
-        if metric not in series:
+        if grain == "month":
+            rows = parse_metric_sheet(found[1], numeric_metrics_only=True, include_structures=False)
+            series[metric] = {month.isoformat(): row for label, row in rows.items()
+                              if (month := _calendar_start(label, grain))}
+        elif metric not in series:
             _daily_comparison_source(found, (metric,), series)
         ref = SourceRef(found[0].path.name, found[1].title, name + " · " + metric)
         return [{**s.to_dict(), "physical_source": True} for s in store.expand_sources([ref])]
@@ -777,20 +795,52 @@ def _overview_briefings(store, subject, daily, cutoff, today, grains, rolling_mo
         children = []
     child_series = {name: models.get(name, {}) for name in children}
     sources = {
-        "subject": {m: read(subject.name, m, daily) for m in _BRIEF_SHEETS},
+        "subject": {m: read(subject.name, m, series) for m in _BRIEF_SHEETS},
         "models": {name: {m: read(name, m, series) for m in _BRIEF_METRICS} for name, series in models.items()},
         "children": [ref for name, series in child_series.items() for ref in read(name, "交车锁单", series)],
     }
+    return series, models, child_series, sources
+
+
+def _available_metrics(report, side):
+    return {row["metric"] for row in report["totals"] if row[side] is not None} if report else set()
+
+
+def _overview_briefings(store, subject, daily, cutoff, today, grains, rolling_models):
+    """Prefer full daily windows. Keep both sides of a comparison on the same source."""
+    daily_inputs = _brief_inputs(store, subject, "day", daily, rolling_models) if cutoff else None
+    monthly_inputs = None
     result = {}
     for grain, data in grains.items():
         cache = {}
-        for period in data["metrics_by_period"]:
+        periods = data["brief_periods"] if grain == "month" else data["metrics_by_period"]
+        # Without daily evidence the final month may still be in progress.
+        limit = cutoff
+        if grain == "month":
+            labels = {day: p for p in periods if (day := _calendar_start(p, grain)) and day < today}
+            if not limit:
+                limit = max(labels, default=None)
+        for period in periods:
             reports = {}
-            for key, window in _brief_windows(period, grain, cutoff, today).items():
+            for key, window in _brief_windows(period, grain, limit, today).items():
                 if window not in cache:
-                    cache[window] = _brief_report(grain, window, daily, models, child_series, sources)
+                    cache[window] = _brief_report(grain, window, *daily_inputs) if daily_inputs else None
                 report = cache[window]
-                if any(total["current"] is not None for total in report["totals"]):
+                if grain == "month":
+                    current = _available_metrics(report, "current")
+                    previous = _available_metrics(report, "previous")
+                    if len(current) < len(_BRIEF_METRICS) or (key == "month" and len(previous) < len(current)):
+                        if monthly_inputs is None:
+                            monthly_inputs = _brief_inputs(store, subject, "month", {}, {})
+                        monthly = _brief_report(grain, window, *monthly_inputs, month_period=period)
+                        # Never discard a known current quantity to gain a comparison.
+                        available = _available_metrics(monthly, "current")
+                        if available > current or (available == current and
+                                                   _available_metrics(monthly, "previous") > previous):
+                            report = monthly
+                            if report["base_start"]:
+                                report["base_period"] = labels.get(window[2])
+                if report and any(total["current"] is not None for total in report["totals"]):
                     reports[key] = report
             result[grain, period] = reports
     return result
@@ -861,6 +911,7 @@ class OverviewModule:
                 trend_sections.append(section("stacked_trend", trend_prefix + "交车锁单趋势",
                                              lock_trend, "图表Sheet" if lock_chart else "车型明细Sheet", "half", lock_chart_source))
             view_periods = periods or sorted(set(trend_data["periods"]) | set(lock_trend["periods"]))
+            brief_periods = view_periods
             if small:
                 small_data, small_source = small
                 sources.append(small_source)
@@ -876,6 +927,7 @@ class OverviewModule:
                 continue
             grains_data[grain] = {
                 "periods": view_periods,
+                "brief_periods": brief_periods,
                 "metrics_by_period": _metrics_by_period(order_data, lock_data, periods),
                 "lock": lock_data,
                 "trend_sections": trend_sections,
@@ -924,6 +976,8 @@ class OverviewModule:
             for period_index, period in enumerate(periods):
                 if period not in gd["metrics_by_period"]:
                     pages[period] = {"kpis": [], "sections": list(gd["trend_sections"])}
+                    if (grain, period) in briefs:
+                        pages[period]["briefs"] = briefs[grain, period]
                     continue
                 lock = lock_data[period]
                 values = gd["metrics_by_period"][period].items()

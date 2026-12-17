@@ -187,6 +187,71 @@ process.stdout.write(text);
                                         date(year, 1, 1), date(year, 1, 31))})
             self.assertEqual(_brief_windows(f"{year}-03", "month", cutoff, date(year, 3, 1)), {})
 
+    def add_months(self, name, periods, orders, locks):
+        for key, metric, counts in (("大定", "净大定", orders), ("锁单", "交车锁单", locks)):
+            if counts is not None:
+                sheet = self.books[key].create_sheet(name + "by月")
+                sheet.append(["指标", "统计类型", "分类", *periods])
+                sheet.append([metric, "数量", "数量", *counts])
+
+    def test_short_daily_export_uses_month_sheet_and_exact_previous_month(self):
+        self.days = [date(2026, 2, 5) + timedelta(days=i) for i in range(14)]
+        periods = ["25-12", "26-01", "26-02"]
+        for name in ("鸿蒙智行", "问界", "问界 M6 2026款"):
+            self.add(name, [3] * 14, [2] * 14)
+            self.add_months(name, periods, [120, 180, 75], [100, 0, 48])
+        self.books["大定"]["鸿蒙智行by月"].append(["大定", "数量", "数量", 130, 200, 80])
+        for name, kind in (("鸿蒙智行", "group"), ("问界", "brand"), ("问界 M6 2026款", "generation")):
+            jan = self.reports(name, kind, "month", "26-01")["month"]
+            first, second = jan["totals"]
+            self.assertEqual((first["current"], first["previous"]), (180, 120))
+            self.assertEqual((second["current"], second["previous"]), (0, 100))
+            self.assertEqual(jan["month_period"], "26-01")
+            self.assertTrue(first["sources"][0]["sheet"].endswith("by月"))
+            self.assertIsNone(first["pace"])
+            if kind == "group":
+                self.assertEqual(first["related"]["current"], 200)
+                self.assertEqual(first["changes"][0]["delta"], 60)
+        self.assertIn("月表", self.compose({"month": jan}, "month"))
+        feb = self.reports(grain="month", period="26-02")["mtd"]
+        self.assertEqual(feb["totals"][0]["current"], 75)
+        self.assertIsNone(feb["totals"][0]["previous"])
+        self.assertIsNone(feb["base_start"])
+        self.assertFalse(feb["shares"])
+        copied = self.compose({"mtd": feb}, "mtd")
+        self.assertIn("月表累计", copied)
+        for invalid in ("同期", "基期", "日均", "峰值", "null"):
+            self.assertNotIn(invalid, copied)
+
+    def test_other_sheets_longer_history_cannot_turn_missing_month_into_zero(self):
+        self.days = [date(2026, 1, 1) + timedelta(days=i) for i in range(31)]
+        self.add("鸿蒙智行", [3] * 31, [2] * 31)
+        self.add_months("鸿蒙智行", ["25-11", "25-12", "26-01"], [None, 41, 93], [None, 22, 62])
+        self.days = [date(2025, 11, 1), date(2026, 1, 31)]
+        self.add("问界", [2, 3], [1, 2])
+        self.assertFalse(self.reports(grain="month", period="25-11"))
+        dec = self.reports(grain="month", period="25-12")["month"]
+        self.assertEqual(dec["totals"][0]["current"], 41)
+        self.assertIsNone(dec["totals"][0]["previous"])
+        jan = self.reports(grain="month", period="26-01")["month"]
+        self.assertEqual(jan["totals"][1]["previous"], 22)
+        self.assertEqual(jan["totals"][1]["current"], 62)
+
+    def test_month_only_and_discontinuous_baseline_do_not_invent_comparison(self):
+        self.add_months("鸿蒙智行", ["25-10", "25-12", "26-01"], [9, 12, 0], [20, None, 18])
+        dec = self.reports(grain="month", period="25-12")["month"]
+        self.assertEqual(dec["totals"][0]["current"], 12)
+        self.assertIsNone(dec["totals"][0]["previous"])
+        self.assertIsNone(dec["totals"][1]["current"])
+
+    def test_month_sheet_not_required_for_complete_daily_summary(self):
+        self.days = [date(2025, 12, 1) + timedelta(days=i) for i in range(62)]
+        self.add("鸿蒙智行", [4] * 62, [2] * 62)
+        self.add_months("鸿蒙智行", ["26-01"], [999], None)
+        report = self.reports(grain="month", period="26-01")["month"]
+        self.assertNotIn("month_period", report)
+        self.assertEqual(report["totals"][0]["current"], 124)
+
     def test_month_reports_use_previous_month_for_totals_pace_and_model_changes(self):
         self.days = [date(2025, 12, 1) + timedelta(days=i) for i in range(65)]
         self.add("鸿蒙智行", [10] * 31 + [20] * 31 + [30] * 3, [40] * 65)

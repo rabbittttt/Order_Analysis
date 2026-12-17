@@ -11,10 +11,16 @@ window.OverviewBrief = (() => {
   const direction = value => value > 0 ? "增加" : "减少";
   const fragment = (text, evidence, sources, chart) => ({text, evidence, sources, chart});
 
-  function describe(row) {
+  function periods(report) {
+    if (report.month_period) return [report.start.slice(0, 7), report.base_start?.slice(0, 7)];
+    return [span(report.start, report.end), span(report.base_start, report.base_end)];
+  }
+
+  function describe(row, comparable) {
     const {metric, current, previous} = row;
     if (current == null) return metric + "本期数据不完整。";
     const amount = metric + " " + current + " 单";
+    if (!comparable) return amount + "。";
     if (previous == null) return amount + "，基期数据不完整。";
     if (previous === 0) return current === 0 ? amount + "，与基期持平。" : metric + "从零增至 " + current + " 单。";
     const delta = current - previous;
@@ -46,16 +52,19 @@ window.OverviewBrief = (() => {
   }
 
   function compose(subject, mode, report, batch) {
-    const period = span(report.start, report.end), base = span(report.base_start, report.base_end);
-    const dates = "本期 " + period + "，基期 " + base;
-    const title = subject + labels[mode] + "（截至 " + report.end + "）";
+    const [period, base] = periods(report);
+    const dates = "本期 " + period + (base ? "，基期 " + base : "");
+    const title = report.month_period
+      ? subject + "经营月报（" + (base ? "月表汇总" : "月表累计") + "）"
+      : subject + labels[mode] + "（截至 " + report.end + "）";
     const quantity = n => n == null ? "数据不完整" : n + " 单";
     const comparison = (row, metric, name, kind = "trend") => {
       const label = (name || subject) + " · " + metric;
       const evidence = label + "　" + period + "　" + quantity(row.current) +
-        "　对比　" + base + "　" + quantity(row.previous);
-      const chart = {kind, name, metric, label, bars: [[base, row.previous], [period, row.current]]};
-      return fragment(describe(row), evidence, row.sources, chart);
+        (base ? "　对比　" + base + "　" + quantity(row.previous) : "");
+      const bars = [[period, row.current]];
+      if (base) bars.unshift([base, row.previous]);
+      return fragment(describe(row, !!base), evidence, row.sources, {kind, name, metric, label, bars});
     };
     const groups = report.totals.map(row => {
       const main = comparison(row, row.metric);
@@ -195,6 +204,11 @@ window.OverviewBrief = (() => {
       panel.classList.add("brief-target");
       panel.querySelector(".panel-head").after(box);
       const mark = (node, date) => {
+        if (report.month_period) {
+          if (date === report.month_period) node.classList.add("brief-current");
+          else if (date === report.base_period) node.classList.add("brief-base");
+          return;
+        }
         if (date >= report.start && date <= report.end) node.classList.add("brief-current");
         else if (date >= (chart.start || report.base_start) && date <= (chart.end || report.base_end))
           node.classList.add("brief-base");
@@ -241,14 +255,15 @@ window.OverviewBrief = (() => {
     if (!keys.length) {
       tabs.hidden = true;
       copy.disabled = true;
-      preview.textContent = "截至所选周期缺少完整日数据";
+      preview.textContent = grain !== "month" ? "截至所选周期缺少完整日数据"
+        : Object.keys(reports).length ? "当前订单批次未生成月报" : "所选月份暂无可用订单数据";
       return;
     }
     let mode = keys[0];
     for (const key of keys) {
       const tab = document.createElement("button");
       tab.type = "button";
-      tab.textContent = modes[key];
+      tab.textContent = reports[key].month_period ? (key === "mtd" ? "月表累计" : "月表汇总") : modes[key];
       tab.dataset.briefMode = key;
       tab.onclick = () => {
         if (!current()) return;
@@ -262,12 +277,13 @@ window.OverviewBrief = (() => {
       const result = compose(subject, mode, report, batch);
       for (const tab of tabs.children) tab.setAttribute("aria-pressed", String(tab.dataset.briefMode === mode));
       caption.replaceChildren();
-      for (const text of ["本期 " + span(report.start, report.end), "基期 " + span(report.base_start, report.base_end)]) {
+      const [period, base] = periods(report);
+      for (const text of base ? ["本期 " + period, "基期 " + base] : ["本期 " + period]) {
         const label = document.createElement("span");
         label.textContent = text;
         caption.append(label);
       }
-      caption.title = "日表汇总 · 历史重算 · 批次 " + batch;
+      caption.title = (report.month_period ? "月表" : "日表") + "汇总 · 历史重算 · 批次 " + batch;
       preview.replaceChildren();
       const items = chartItems(result);
       const group = (lines, className) => {
