@@ -228,6 +228,89 @@ class AutoSyncTests(unittest.TestCase):
         with BuildLock(self.runtime):
             pass
 
+    def test_startup_reclaims_only_abandoned_snapshots_after_acquiring_build_lock(self):
+        from core.sync import PINNED_CAMPAIGN
+        snapshot = self.root / ".order-input-_umns8zr"
+        snapshot.mkdir()
+        (snapshot / self.book.name).write_bytes(b"copy")
+        (snapshot / PINNED_CAMPAIGN).write_bytes(b"pinned")
+        empty = self.root / ".order-input-1234abcd"
+        empty.mkdir()
+        keep = []
+        for name, extra in [(".order-input-abcdefgh", "notes.xlsx"), (".order-input-12345678", "subdir"),
+                            (".order-input-backup", "notes.txt"), ("datasets", "current.json")]:
+            folder = self.root / name
+            folder.mkdir()
+            copied = folder / self.book.name
+            copied.write_bytes(b"keep")
+            keep.append(copied)
+            if extra == "subdir":
+                (folder / extra).mkdir()
+            else:
+                (folder / extra).touch()
+
+        def restart():
+            service = AutoSync(self.source, self.runtime)
+            with patch.object(service.stop_event, "wait", return_value=True):
+                service.start()
+                service.stop()
+
+        with BuildLock(self.runtime):
+            restart()
+            self.assertTrue((snapshot / self.book.name).exists())
+        restart()
+        self.assertFalse(snapshot.exists())
+        self.assertFalse(empty.exists())
+        self.assertTrue(all(path.read_bytes() == b"keep" for path in keep))
+        self.assertEqual(self.book.read_bytes(), b"first")
+
+    def test_cleanup_failure_does_not_block_worker_and_retries_on_next_build(self):
+        folder = self.root / ".order-input-abcdefgh"
+        folder.mkdir()
+        copy = folder / self.book.name
+        copy.write_bytes(b"copy")
+        expected = source_signature(self.source)
+        with patch("core.sync.published_signature", return_value=expected):
+            with patch.object(Path, "unlink", side_effect=PermissionError("busy")), self.assertLogs("core.sync", "WARNING"):
+                run_worker(self.source, self.runtime, expected)
+            self.assertTrue(copy.exists())
+            run_worker(self.source, self.runtime, expected)
+            self.assertFalse(folder.exists())
+
+    def test_snapshot_cleanup_skips_windows_reparse_points(self):
+        from types import SimpleNamespace
+        import stat
+        folder = self.root / ".order-input-abc12345"
+        folder.mkdir()
+        copy = folder / self.book.name
+        copy.write_bytes(b"keep")
+        expected = source_signature(self.source)
+        lstat = Path.lstat
+        for linked in (copy, folder):
+            def fake_lstat(path):
+                if path == linked:
+                    return SimpleNamespace(st_mode=lstat(path).st_mode,
+                                           st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                return lstat(path)
+            with patch.object(Path, "lstat", fake_lstat), patch("core.sync.published_signature", return_value=expected):
+                run_worker(self.source, self.runtime, expected)
+            self.assertEqual(copy.read_bytes(), b"keep")
+
+    def test_snapshot_cleanup_preserves_source_and_separately_locked_runtime(self):
+        source = self.root / ".order-input-abcdefgh"
+        source.mkdir()
+        original = source / self.book.name
+        original.write_bytes(b"source")
+        sibling = self.root / ".order-input-00000000"
+        sibling.mkdir()
+        expected = source_signature(source)
+        with patch("core.sync.published_signature", return_value=expected):
+            run_worker(source, self.root / "other", expected)
+            self.assertTrue(sibling.exists())
+            run_worker(source, self.runtime, expected)
+        self.assertFalse(sibling.exists())
+        self.assertEqual(original.read_bytes(), b"source")
+
     def test_rejected_manual_build_does_not_remove_active_worker_cache(self):
         import main
         from types import SimpleNamespace

@@ -5,7 +5,9 @@ import json
 import hashlib
 import logging
 import os
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -204,14 +206,63 @@ def copy_stable_inputs(source: Path, destination: Path, expected: dict) -> None:
         raise RuntimeError("复制期间 Excel 已变化，等待下一次稳定后更新")
 
 
+def _snapshot_location(runtime: Path) -> tuple[Path, str]:
+    # Only the standard runtime owns legacy snapshots beside it. Custom
+    # --data-dir instances have independent locks, even under the same parent.
+    if runtime.name == "runtime":
+        return runtime.parent, ".order-input-"
+    return runtime, ".order-input-private-"
+
+
+def _plain_entry(path: Path, expected_type: int) -> bool:
+    info = path.lstat()
+    return (stat.S_IFMT(info.st_mode) == expected_type
+            and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _cleanup_snapshots(runtime: Path, source: Path) -> None:
+    """Called only under this runtime's build lock, before creating a snapshot."""
+    root, prefix = _snapshot_location(runtime)
+    try:
+        source = source.resolve()
+        if root.resolve().is_relative_to(source) or not _plain_entry(root, stat.S_IFDIR):
+            return
+        candidates = list(root.glob(prefix + "*"))
+    except (OSError, RuntimeError):
+        LOG.warning("无法检查订单输入快照，下次重试", exc_info=True)
+        return
+    for folder in candidates:
+        if not re.fullmatch(re.escape(prefix) + r"[a-z0-9_]{8}", folder.name):
+            continue
+        try:
+            if not _plain_entry(folder, stat.S_IFDIR) or source.is_relative_to(folder.resolve()):
+                continue
+            files = list(folder.iterdir())
+            if not all(_plain_entry(path, stat.S_IFREG) and (
+                    path.name == PINNED_CAMPAIGN or watched_workbook(path.name)
+                    or (is_input_workbook(path.name) and (source / path.name).is_file()))
+                    for path in files):
+                continue
+            for path in files:
+                path.unlink()
+            folder.rmdir()
+            LOG.info("已清理遗留订单输入快照 %s", folder.name)
+        except FileNotFoundError:
+            continue
+        except (OSError, RuntimeError):
+            LOG.warning("订单输入快照暂未清理，下次重试：%s", folder.name, exc_info=True)
+
+
 def run_worker(source: Path, runtime: Path, expected: dict) -> None:
     # Lock before snapshotting. A second service/CLI must not calculate in parallel.
     with BuildLock(runtime):
+        _cleanup_snapshots(runtime, source)
         # A manual publication can advance the baseline after the scheduler checks it.
         published = published_signature(runtime)
         if refresh_key(published) == refresh_key(expected):
             return
-        with tempfile.TemporaryDirectory(prefix=".order-input-", dir=runtime.parent) as folder:
+        root, prefix = _snapshot_location(runtime)
+        with tempfile.TemporaryDirectory(prefix=prefix, dir=root) as folder:
             snapshot = Path(folder)
             copy_stable_inputs(source, snapshot, expected)
             os.environ["ORDER_DASHBOARD_INPUT"] = str(snapshot)
@@ -295,6 +346,13 @@ class AutoSync:
             return True
 
     def _loop(self):
+        # A restart may have no changes to publish. Keep the sweep off the
+        # HTTP startup path and skip it if a surviving worker holds the lock.
+        try:
+            with BuildLock(self.runtime):
+                _cleanup_snapshots(self.runtime, self.source)
+        except (RuntimeError, OSError):
+            LOG.info("启动时未取得生成锁，遗留快照留待下次重建清理")
         delay = 0
         while not self.stop_event.wait(delay):
             try:
