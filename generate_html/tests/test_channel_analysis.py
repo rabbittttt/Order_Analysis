@@ -74,6 +74,71 @@ class ChannelAnalysisTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "渠道门店数"):
                 self.build(store)
 
+    def test_effective_date_and_calendar_average_across_weeks_and_incomplete_month(self):
+        book = self.book(["2026-01-05", "2026-01-08", "2026-01-13", "2026-01-31"], [
+            ["门店类型", "数量", A, 10, 20, 0, None],
+            [None, "贡献门店数", A, 2, 3, 0, None],
+        ])
+        week = book.create_sheet(MODEL + "by周")
+        week.append(["指标", "统计类型", "分类", "26WK02", "26WK03"])
+        week.append(["门店类型", "数量", A, 240, 270])
+        week.append([None, "贡献门店数", A, 121, 30])
+        month = book.create_sheet(MODEL + "by月")
+        month.append(["指标", "统计类型", "分类", "25-12", "26-01"])
+        month.append(["门店类型", "数量", A, 100, 260])
+        month.append([None, "贡献门店数", A, 10, 26])
+        store = self.store(book)
+        with TemporaryDirectory() as directory:
+            store.input_dir = Path(directory)
+            data = dict(schemaVersion=1, revision=2, channelStores={"问界": {A: 100}},
+                        channelStorePeriods={"2026-01-15": {"问界": {A: 200}}, "2026-01-08": {"问界": {A: 135}}})
+            (store.input_dir / PINNED_CAMPAIGN).write_text(json.dumps(data), encoding="utf-8")
+            dashboard = self.build(store)
+        self.assertEqual(self.row(dashboard, period="2026-01-05")["store_count"], 100)
+        self.assertEqual(self.row(dashboard, period="2026-01-08")["store_count"], 135)
+        first = self.row(dashboard, "week", "26WK02")
+        self.assertEqual(first["store_count"], 120)
+        self.assertEqual(first["active_rate"], 121 / 120)
+        self.assertEqual(first["productivity"], 2)
+        self.assertEqual(self.row(dashboard, "week", "26WK03")["store_count"], 135)
+        self.assertEqual(self.row(dashboard, "month", "25-12")["store_count"], 100)
+        jan = self.row(dashboard, "month", "26-01")
+        mean = (100 * 7 + 135 * 6) / 13
+        self.assertEqual(jan["store_count"], mean)
+        self.assertAlmostEqual(jan["active_rate"], 26 / mean)
+        self.assertAlmostEqual(jan["productivity"], 260 / mean)
+        self.assertAlmostEqual(jan["previous_productivity"], 1)
+        panel = dashboard.views["month"]["pages"]["26-01"]["sections"][0]["data"]
+        self.assertEqual(panel["totals"]["store_count"], mean)
+        self.assertEqual(panel["store_basis"], "日均门店数")
+
+    def test_workbook_cutoff_includes_days_without_sales_for_one_model(self):
+        book = self.book(["2026-01-05"], [["门店类型", "数量", A, 4]])
+        meta = book.create_sheet("导出信息")
+        meta.append(["数据开始日期", date(2026, 1, 5)])
+        meta.append(["数据截止日期", date(2026, 1, 7)])
+        week = book.create_sheet(MODEL + "by周")
+        week.append(["指标", "统计类型", "分类", "26WK02"])
+        week.append(["门店类型", "数量", A, 4])
+        store = self.store(book)
+        with TemporaryDirectory() as directory:
+            store.input_dir = Path(directory)
+            data = dict(schemaVersion=1, revision=1, channelStores={"问界": {A: 10}},
+                        channelStorePeriods={"2026-01-06": {"问界": {A: 40}}})
+            (store.input_dir / PINNED_CAMPAIGN).write_text(json.dumps(data), encoding="utf-8")
+            self.assertEqual(self.row(self.build(store), "week")["store_count"], 30)
+
+    def test_calendar_mean_handles_zero_unknown_leap_year_and_year_boundary(self):
+        periods = [(date.min, {A: 14, B: 5}), (date(2024, 2, 29), {A: 0}),
+                   (date(2025, 1, 1), {A: 7})]
+        means, peaks = channel._store_basis(periods, "month", "2024-02", None)
+        self.assertEqual(means[A], 14 * 28 / 29)
+        self.assertEqual(peaks[A], 14)
+        self.assertIsNone(means[B])
+        self.assertEqual(channel._store_basis(periods, "week", "25WK01", None)[0][A], 5)
+        self.assertEqual(channel._store_basis(periods, "week", "25WK01", date(2025, 1, 1))[0][A], 7 / 3)
+        self.assertEqual(channel._store_basis(periods, "day", "2024-02-29", None)[0][A], 0)
+
     def test_legacy_seed_is_only_written_once_outside_runtime(self):
         with TemporaryDirectory() as directory:
             runtime = Path(directory) / "orderiq" / "runtime"

@@ -1115,16 +1115,20 @@
   function channelNames(data,history){return [...new Set([...(data.rows||[]),...history.flatMap(entry=>entry.rows||[])].filter(row=>row.store_count!==0).map(row=>row.channel).filter(Boolean))]}
   function channelRow(entry,name){return (entry.rows||[]).find(row=>row.channel===name)}
   function channelHistoryMatrix(data,history,names,key,label,format,unit,totalKey){
-    const showStores=key==='productivity';
+    const showStores=key==='productivity',basis=data.store_basis||'门店数';
     const storeCell=value=>showStores?`<td class="channel-store-count" data-store-count="${channelKnown(value)?value:''}">${channelValue(value)}</td>`:'';
     const valuesFor=name=>history.map(entry=>channelRow(entry,name)?.[key]);
-    const cells=values=>values.map((value,index)=>`<td data-period="${esc(history[index].period)}" data-value="${channelKnown(value)?value:''}"${index===history.length-1?' class="channel-current-period"':''}>${channelValue(value,format)}</td>`).join('');
+    const cells=(values,name)=>values.map((value,index)=>{
+      const entry=history[index],stores=name?channelRow(entry,name)?.store_count:entry.totals?.store_count;
+      const title=showStores || key==='active_rate'?` title="${esc(entry.period)} · ${esc(basis)} ${channelValue(stores)} 家"`:'';
+      return `<td${title} data-period="${esc(entry.period)}" data-value="${channelKnown(value)?value:''}"${index===history.length-1?' class="channel-current-period"':''}>${channelValue(value,format)}</td>`;
+    }).join('');
     const body=names.map(name=>{
-      const current=channelRow({rows:data.rows},name),stores=key==='active_rate'?`<small>配置 ${channelValue(current?.store_count)} 家</small>`:'';
-      return `<tr data-channel="${esc(name)}"><th scope="row"><span class="channel-row-heading"><i style="background:${channelColor(name,data.metric==='sales')}" aria-hidden="true"></i><span>${esc(name)}${stores}</span></span></th>${storeCell(current?.store_count)}${cells(valuesFor(name))}</tr>`;
+      const current=channelRow({rows:data.rows},name),stores=key==='active_rate'?`<small>${basis==='日均门店数'?'本期日均':'本期'} ${channelValue(current?.store_count)} 家</small>`:'';
+      return `<tr data-channel="${esc(name)}"><th scope="row"><span class="channel-row-heading"><i style="background:${channelColor(name,data.metric==='sales')}" aria-hidden="true"></i><span>${esc(name)}${stores}</span></span></th>${storeCell(current?.store_count)}${cells(valuesFor(name),name)}</tr>`;
     }).join('');
     const total=totalKey?`<tfoot><tr data-channel="__total__"><th scope="row">${key==='active_rate'?'整体出单率':key==='productivity'?'整体单店产能':'合计'}</th>${storeCell(data.totals?.store_count)}${cells(history.map(entry=>entry.totals?.[totalKey]))}</tr></tfoot>`:'';
-    return `<section class="channel-table-block"><div class="channel-subhead"><h3>${esc(label)}</h3><span>${esc(unit)}</span></div><div class="channel-matrix-scroll" data-channel-scroll tabindex="0" role="region" aria-label="${esc(label)}历史表，渠道${showStores?'及门店数':''}列固定，可横向滚动"><table class="channel-matrix" data-channel-table="${key}"><caption class="sr-only">${esc(label)}，${showStores?'门店数为当前配置，':''}各渠道为行、历史周期为列</caption><colgroup><col class="channel-name-col">${showStores?'<col class="channel-store-col">':''}${history.map(()=>'<col class="channel-period-col">').join('')}</colgroup><thead><tr><th scope="col">门店渠道</th>${showStores?'<th scope="col" class="channel-store-count" title="当前配置门店数（家）">门店数</th>':''}${history.map((entry,index)=>`<th scope="col" data-period="${esc(entry.period)}"${index===history.length-1?' class="channel-current-period"':''}>${esc(entry.period)}</th>`).join('')}</tr></thead><tbody>${body}</tbody>${total}</table></div></section>`;
+    return `<section class="channel-table-block"><div class="channel-subhead"><h3>${esc(label)}</h3><span>${esc(unit)}</span></div><div class="channel-matrix-scroll" data-channel-scroll tabindex="0" role="region" aria-label="${esc(label)}历史表，渠道${showStores?'及门店数':''}列固定，可横向滚动"><table class="channel-matrix" data-channel-table="${key}"><caption class="sr-only">${esc(label)}，${showStores?esc(basis)+'为所选期数值，':''}各渠道为行、历史周期为列</caption><colgroup><col class="channel-name-col">${showStores?'<col class="channel-store-col">':''}${history.map(()=>'<col class="channel-period-col">').join('')}</colgroup><thead><tr><th scope="col">门店渠道</th>${showStores?`<th scope="col" class="channel-store-count" title="${esc(data.period)} · ${esc(basis)}（家）">${basis==='日均门店数'?'日均门店':'门店数'}</th>`:''}${history.map((entry,index)=>`<th scope="col" data-period="${esc(entry.period)}"${index===history.length-1?' class="channel-current-period"':''}>${esc(entry.period)}</th>`).join('')}</tr></thead><tbody>${body}</tbody>${total}</table></div></section>`;
   }
   function channelAxisMax(values){
     const maximum=Math.max(0,...values.filter(channelKnown));if(!maximum)return 1;
@@ -1188,7 +1192,8 @@
   function renderChannelPanel(data){
     const id=String(channelPanelData.size),history=channelHistory(data),names=channelNames(data,history);channelPanelData.set(id,data);
     const tables=data.metric==='sales'?channelHistoryMatrix(data,history,names,'count','渠道留存大定','number','单','count')+channelHistoryMatrix(data,history,names,'share','渠道销量占比','percent','%'):data.metric==='stores'?channelHistoryMatrix(data,history,names,'active_count','贡献订单门店数量','number','家','active_count')+channelHistoryMatrix(data,history,names,'active_rate','贡献订单门店比例','percent','%','active_rate'):channelHistoryMatrix(data,history,names,'productivity','渠道单店产能','capacity','单/店/本周期','productivity');
-    const note=data.metric==='sales'?'留存大定数量和占比直接读取门店类型指标。':data.metric==='stores'?'出单门店比例 = 当期出单门店数 ÷ 该渠道配置门店总数。':'单店产能 = 当期渠道留存大定 ÷ 该渠道配置门店总数。';
+    const basis=data.store_basis||'门店总数';
+    const note=data.metric==='sales'?'留存大定数量和占比直接读取门店类型指标。':data.metric==='stores'?`出单门店比例 = 当期出单门店数 ÷ 该渠道${esc(basis)}。`:`单店产能 = 当期渠道留存大定 ÷ 该渠道${esc(basis)}。`;
     return `<div class="channel-panel" data-channel-panel="${id}" data-channel-metric="${esc(data.metric)}"><div class="channel-panel-intro"><p>${note}</p><span>截至 ${esc(data.period)} · ${history.length} 个周期 · 向左查看历史</span></div><div class="channel-history-grid"><div class="channel-history-tables">${tables}</div>${channelHistoryChart(data,history,names)}</div></div>`;
   }
   function refreshChannelCapacityAxis(scroll){

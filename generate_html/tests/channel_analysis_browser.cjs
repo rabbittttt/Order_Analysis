@@ -155,7 +155,7 @@ const keyFor=(channel,period)=>JSON.stringify([channel,period]);
      equal(label+'/'+key+'/'+row.channel+' history length',row.cells.length,sample.history.length);
      if(key==='active_rate'&&row.channel!=='__total__'){
       const denominator=sample.history.at(-1).rows[row.channel].store_count;
-      check(label+'/'+row.channel+' configured denominator',row.heading.includes('配置 '+formatted(denominator)+' 家'));
+      check(label+'/'+row.channel+' configured denominator',row.heading.includes((sample.grain==='day'?'本期 ':'本期日均 ')+formatted(denominator)+' 家'));
      }
      for(let i=0;i<sample.history.length;i++){
       const entry=sample.history[i],cell=row.cells[i],wanted=row.channel==='__total__'?entry.totals[key]:entry.rows[row.channel][key],prefix=label+'/'+key+'/'+row.channel+'/'+entry.period;
