@@ -322,10 +322,10 @@ def _continuous_trend(chart, grain):
     return result
 
 
-def _retained_detail_trend(order_data, dimension):
+def _detail_trend(order_data, dimension, metrics):
     periods, totals, shares_by_option = [], [], {}
     for period, row in order_data.items():
-        total = _metric_value(row["metrics"], "留存大定", "净大定", default=None)
+        total = _metric_value(row["metrics"], *metrics, default=None)
         if any(marker in period for marker in AGGREGATE_MARKERS):
             continue
         periods.append(period)
@@ -335,6 +335,32 @@ def _retained_detail_trend(order_data, dimension):
     series = [{"name": name, "values": [shares.get(period, 0) for period in periods]}
               for name, shares in shares_by_option.items()]
     return {"periods": periods, "totals": totals, "series": series}
+
+
+def _small_order_trend(store, subject, grain, dimension):
+    """Choose one sheet and one measure for the entire subject/grain trend."""
+    detail = store.find_subject_sheet("小订选配比例", subject.name, grain)
+    if detail:
+        item, sheet = detail
+        rows = parse_metric_sheet(sheet)
+        available = {key for row in rows.values() for key in row["metrics"]}
+        if available.intersection(("留存小订", "净小订")):
+            metric, aliases = "留存小订", ("留存小订", "净小订")
+        elif "小订" in available:
+            metric, aliases = "小订", ("小订",)
+        else:
+            return None
+        data = _detail_trend(rows, dimension, aliases)
+    else:
+        chart = store.find_chart_data("小订选配比例", subject.name, grain)
+        if not chart:
+            return None
+        item, sheet, data = chart
+        metric = data["metric"]
+    if not data["periods"]:
+        return None
+    source = SourceRef(item.path.name, sheet.title, metric + "趋势")
+    return _continuous_trend(data, grain), source
 
 
 def _lock_trend(lock_data: dict, periods: list[str], subject: Subject, grain: str) -> dict:
@@ -776,6 +802,8 @@ class OverviewModule:
 
     def build(self, store: WorkbookStore, subject: Subject) -> Dashboard | None:
         members = aggregate_members(subject.name)
+        power_breakdown = subject.type in ("group", "brand")
+        dimension = "动力" if power_breakdown else "版本"
         daily_series = {}
         cutoff = None
         grains_data: dict[str, dict] = {}
@@ -789,7 +817,8 @@ class OverviewModule:
                 cutoff = min(ends) if all(ends) else None
             order_chart = None if order_found else store.find_chart_data("大定选配比例", subject.name, grain)
             lock_chart = None if lock_found else store.find_chart_data("锁单选配比例", subject.name, grain)
-            if not any((order_found, lock_found, order_chart, lock_chart)):
+            small = _small_order_trend(store, subject, grain, dimension)
+            if not any((order_found, lock_found, order_chart, lock_chart, small)):
                 continue
             order_item, order_sheet = order_found or (None, None)
             lock_item, lock_sheet = lock_found or (None, None)
@@ -804,13 +833,12 @@ class OverviewModule:
             if order_chart:
                 order_chart_data = dict(order_chart[2])
                 order_chart_data["headline"] = str(order_chart_data.get("headline") or "").replace("净大定", "留存大定")
-            power_breakdown = subject.type in ("group", "brand")
             trend_data = order_chart_data
             if members:
                 trend_data, member_sources = _aggregate_order_trend(store, members, grain, order_chart_data, order_data)
                 sources.extend(member_sources)
             elif not order_chart:
-                trend_data = _retained_detail_trend(order_data, "动力" if power_breakdown else "版本")
+                trend_data = _detail_trend(order_data, dimension, ("留存大定", "净大定"))
             elif power_breakdown:
                 # Legacy chart blocks have series names but no dimension field.
                 power_names = {"增程", "纯电", "增程式", "纯电动", "混动", "插混", "插电混动", "燃油"}
@@ -824,14 +852,26 @@ class OverviewModule:
             trend_data = _continuous_trend(trend_data, grain)
             lock_trend = _continuous_trend(lock_chart_data, grain)
             trend_sections = []
+            trend_prefix = subject.name + {"day": "日度", "week": "周度", "month": "月度"}[grain]
             if order_chart_source:
                 meta = "分代际留存大定占比" if members else ("图表Sheet" if order_chart else "车型明细Sheet")
-                trend_sections.append(section("stacked_trend", f"{subject.name}{GRAIN_LABELS[grain]}度留存大定趋势",
+                trend_sections.append(section("stacked_trend", trend_prefix + "留存大定趋势",
                                              trend_data, meta, "half", order_chart_source))
             if lock_chart_source:
-                trend_sections.append(section("stacked_trend", f"{subject.name}{GRAIN_LABELS[grain]}度交车锁单趋势",
+                trend_sections.append(section("stacked_trend", trend_prefix + "交车锁单趋势",
                                              lock_trend, "图表Sheet" if lock_chart else "车型明细Sheet", "half", lock_chart_source))
             view_periods = periods or sorted(set(trend_data["periods"]) | set(lock_trend["periods"]))
+            if small:
+                small_data, small_source = small
+                sources.append(small_source)
+                trend_sections.append(section(
+                    "stacked_trend", trend_prefix + small_source.note,
+                    small_data, "图表Sheet" if "图表" in small_source.sheet else "车型明细Sheet",
+                    "half" if len(trend_sections) == 1 else "full", small_source,
+                ))
+                # A short reservation window must not move the order/lock default period.
+                if not view_periods:
+                    view_periods = small_data["periods"]
             if not view_periods:
                 continue
             grains_data[grain] = {
@@ -918,8 +958,9 @@ class OverviewModule:
                 if grain != "day":
                     for card in pages[period]["kpis"]:
                         card["comparison"] = gd["comparisons"][period][card["label"]]
+                after_trends = len(gd["trend_sections"])
                 if share_title and share_rows:
-                    pages[period]["sections"].insert(2, section(
+                    pages[period]["sections"].insert(after_trends, section(
                         "donut", share_title, {"color": "blue", "rows": share_rows}, "交车锁单口径", "half", gd["lock_source"],
                     ))
                 if model_series and not any(marker in str(period) for marker in AGGREGATE_MARKERS):
@@ -939,7 +980,7 @@ class OverviewModule:
                     rise_rankings = _rise_rankings_with_empty(model_series, current_period, previous_period)
                     drop_rankings = _drop_rankings(model_series, current_period, previous_period)
                     if drop_rankings:
-                        pages[period]["sections"].insert(2, section(
+                        pages[period]["sections"].insert(after_trends, section(
                             "drop_rank_cards",
                             "车型留存大定与交车锁单跌幅排行",
                             drop_rankings,
@@ -948,7 +989,7 @@ class OverviewModule:
                             gd["lock_source"],
                         ))
                     if rise_rankings:
-                        pages[period]["sections"].insert(2, section(
+                        pages[period]["sections"].insert(after_trends, section(
                             "rise_rank_cards",
                             "车型留存大定与交车锁单涨幅排行",
                             rise_rankings,

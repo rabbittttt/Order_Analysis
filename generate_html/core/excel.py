@@ -197,7 +197,7 @@ def grain_from_sheet(name: str) -> str | None:
 
 
 
-_DATA_CACHE_VERSION = 3
+_DATA_CACHE_VERSION = 4
 
 
 def load_data_workbook(path: Path, cache_dir: Path | None = None, *, by_content=False):
@@ -1575,22 +1575,33 @@ class WorkbookStore:
         kind = subject_type(subject)
         owner = subject_parent(subject, kind) if kind == "generation" else subject
         found = []
+        gross_orders = []
         for item in self.find_all(keyword):
             sheets = [sheet for sheet in item.workbook.worksheets
                       if "图表" in sheet.title and grain_from_sheet(sheet.title) == grain]
             sheets.sort(key=lambda sheet: compact_text(sheet_subject(sheet.title)) != compact_text(owner))
             match = None
+            gross = None
             for sheet in sheets:
                 for row in range(1, sheet.max_row + 1):
                     if compact_text(sheet.cell(row, 1).value) == target:
                         data = self._parse_chart_block(item, sheet, row, target)
                         if data:
+                            if data.get("metric") == "小订":
+                                # Keep looking for a retained block in the same export.
+                                gross = gross or (item, sheet, data)
+                                continue
                             match = (item, sheet, data)
                             break
                 if match:
                     break
             if match:
                 found.append(match)
+            elif gross:
+                gross_orders.append(gross)
+        # Never join gross and retained totals across current and archive files.
+        if not found:
+            found = gross_orders
         if not found:
             return None
         return found[0][0], found[0][1], self._merge_chart_data(found)
@@ -1743,8 +1754,18 @@ class WorkbookStore:
                       if sheet.cell(data_row, col).value not in (None, "") else None for col in columns]
             series.append({"name": label, "values": values})
             log_rows[label] = data_row
-        if not series:
-            headline = clean_text(sheet.cell(header_row, 2).value)
+        headline = clean_text(sheet.cell(header_row, 2).value)
+        metric = None
+        if "小订选配比例" in item.path.name:
+            if "总计" not in log_rows or not any(value is not None for value in totals):
+                return None
+            if "净小订" in headline or "留存小订" in headline or "净小订" in sheet.title:
+                metric = "留存小订"
+            elif "小订" in headline:
+                metric = "小订"
+            else:
+                return None
+        elif not series:
             if not any(metric in headline for metric in ("留存大定", "净大定", "交车锁单")):
                 return None
             # An order block can have a total line without a version breakdown.
@@ -1755,7 +1776,8 @@ class WorkbookStore:
         image_key = self._extract_chart_image(item, sheet, row, compact_text(target))
         return {
             "subject": block_subject,
-            "headline": clean_text(sheet.cell(header_row, 2).value),
+            "headline": headline,
+            **({"metric": metric} if metric else {}),
             "periods": periods,
             "series": series,
             "totals": totals,
