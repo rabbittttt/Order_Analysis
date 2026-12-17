@@ -160,31 +160,39 @@ class AutoSyncTests(unittest.TestCase):
             self.book.write_text('changed content')
             self.assertNotEqual(source_signature(self.source), before)
 
-    def test_refreshing_sales_defers_the_whole_batch_until_marker_disappears_and_inputs_settle(self):
+    def test_refreshing_files_neither_trigger_nor_delay_an_order_update(self):
+        from core.sync import watched_workbook
         baseline = source_signature(self.source)
-        self.book.write_bytes(b'changed orders')
         marker = self.source / '.鸿蒙智行销量数据汇总.1234.refreshing.xlsx'
-        marker.touch()
+        staging = self.source / '鸿蒙智行大定选配比例分析_2026.REFRESHING.XLSX'
+        for path in (marker, staging, self.source / '鸿蒙智行销量数据汇总.xlsx.refreshing'):
+            path.write_bytes(b'partial')
+            self.assertFalse(watched_workbook(path.name))
+        self.assertEqual(source_signature(self.source), baseline)
+        stamp = self.book.stat().st_mtime_ns + 2_000_000_000
+        os.utime(self.book, ns=(stamp, stamp))
+        expected = source_signature(self.source)
         sync = AutoSync(self.source, self.runtime)
         phases = []
         delays = []
         def wait(delay):
             delays.append(delay)
             phases.append((sync.phase, sync.error))
-            if len(delays) == 3:
-                marker.replace(self.source / '鸿蒙智行销量数据汇总.xlsx')
-            return len(delays) == 5
+            if len(delays) == 2:
+                marker.write_bytes(b'still writing')
+                staging.unlink()
+            return len(delays) == 3
         with patch.object(sync.stop_event, 'wait', side_effect=wait), \
              patch('core.sync.published_signature', return_value=baseline), \
-             patch('core.sync.time.monotonic', side_effect=[120, 180]), \
+             patch('core.sync.time.monotonic', side_effect=[0, 60]), \
              patch.object(sync, '_build', return_value=True) as build:
             sync._loop()
-        self.assertEqual(delays, [0, 60, 60, 60, 0])
-        self.assertEqual(phases[1:4], [('waiting', None)] * 3)
-        build.assert_called_once_with(source_signature(self.source))
+        self.assertEqual(delays, [0, 60, 0])
+        self.assertEqual(phases[1:], [('waiting', None), ('idle', None)])
+        build.assert_called_once_with(expected)
+        self.assertEqual(marker.read_bytes(), b'still writing')
 
-    def test_refresh_started_during_copy_prevents_a_partial_snapshot(self):
-        from core.data_paths import SalesSummaryRefreshing
+    def test_refresh_marker_created_during_copy_is_ignored(self):
         expected = source_signature(self.source)
         target = self.root / 'snapshot'
         target.mkdir()
@@ -192,8 +200,9 @@ class AutoSyncTests(unittest.TestCase):
         def start_refresh(src, dst):
             (self.source / '鸿蒙智行销量数据汇总.xlsx.refreshing').touch()
             return original(src, dst)
-        with patch('core.sync.shutil.copy2', side_effect=start_refresh), self.assertRaises(SalesSummaryRefreshing):
+        with patch('core.sync.shutil.copy2', side_effect=start_refresh):
             copy_stable_inputs(self.source, target, expected)
+        self.assertEqual((target / '鸿蒙智行销量数据汇总.xlsx').read_bytes(), b'first')
         self.assertFalse(any('refreshing' in path.name for path in target.iterdir()))
 
     def test_copy_uses_original_bytes_and_rejects_concurrent_edit(self):

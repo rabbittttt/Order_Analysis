@@ -14,26 +14,27 @@ SALES_SUMMARY = "鸿蒙智行销量数据汇总.xlsx"
 
 
 class SalesSummaryRefreshing(RuntimeError):
-    """Retry a build after the upstream sales workbook has been published."""
+    """Retry a build when the official sales workbook changed during generation."""
+
+
+def is_input_workbook(filename: str) -> bool:
+    """Ignore staging files by name, even if their writer never cleans them up."""
+    name = filename.casefold()
+    if not name.endswith(".xlsx") or name.startswith("~$") or name.endswith(".refreshing.xlsx"):
+        return False
+    return "销量数据汇总" not in name or name == SALES_SUMMARY.casefold()
 
 
 def order_workbooks(directory: Path) -> list[Path]:
     workbooks = []
     summary = None
     for path in directory.iterdir():
-        name = path.name.casefold()
-        if name.startswith("~$"):
+        if not is_input_workbook(path.name):
             continue
-        if "销量数据汇总" in name:
-            # The upstream writer uses .<stem>.<uuid>.refreshing.xlsx before replacing the final file.
-            if (name.endswith(".refreshing") or
-                    (path.suffix.lower() == ".xlsx" and path.stem.casefold().endswith("refreshing"))):
-                if path.is_file():
-                    raise SalesSummaryRefreshing(f"销量数据汇总正在刷新：{path.name}")
-            if name == SALES_SUMMARY.casefold() and (summary is None or path.name == SALES_SUMMARY):
+        if path.name.casefold() == SALES_SUMMARY.casefold():
+            if summary is None or path.name == SALES_SUMMARY:
                 summary = path
-            continue
-        if path.suffix.lower() == ".xlsx":
+        else:
             workbooks.append(path)
     if summary is not None:
         workbooks.append(summary)
@@ -41,7 +42,7 @@ def order_workbooks(directory: Path) -> list[Path]:
 
 
 def verify_sales_summary(signature: dict) -> None:
-    """A refresh may have started, or replaced the workbook, since the input snapshot."""
+    """Only a change to the published workbook invalidates the input snapshot."""
     live = order_workbooks(Path(signature["directory"]))
     expected = next((row for row in signature["files"] if row[0].casefold() == SALES_SUMMARY.casefold()), None)
     actual = None

@@ -92,12 +92,15 @@ class OrderProjectIsolationTests(TestCase):
             self.write_book(root / SUMMARY_NAME, '销量')
             (root / '鸿蒙智行销量数据汇总 - 副本.xlsx').write_bytes(b'incomplete backup')
             (root / '~$鸿蒙智行销量数据汇总.refreshing.xlsx').touch()
+            staged = root / '.鸿蒙智行销量数据汇总.uuid.refreshing.xlsx'
+            staged.write_bytes(b'incomplete workbook')
             for static in (False, True):
                 with self.subTest(static=static):
                     manifest, _ = generator.build(root, root / '订单.html', static=static, publish_only=not static)
                     self.assertCountEqual([item['name'] for item in manifest['raw_files']], ['订单分析.xlsx', SUMMARY_NAME])
+                    self.assertEqual(staged.read_bytes(), b'incomplete workbook')
 
-    def test_sales_refresh_starting_at_publication_keeps_last_good_output(self):
+    def test_official_sales_replacement_at_publication_keeps_last_good_output(self):
         from core import renderer
         from core.data_paths import SalesSummaryRefreshing
         with TemporaryDirectory() as folder:
@@ -105,7 +108,6 @@ class OrderProjectIsolationTests(TestCase):
             self.write_book(root / '订单分析.xlsx', '鸿蒙智行')
             self.write_book(root / SUMMARY_NAME, '销量')
             output = root / '订单.html'
-            marker = root / '.鸿蒙智行销量数据汇总.uuid.refreshing.xlsx'
             for static, publish_only in ((False, True), (False, False), (True, False)):
                 with self.subTest(static=static, publish_only=publish_only):
                     generator.build(root, output, static=static, publish_only=publish_only)
@@ -113,14 +115,15 @@ class OrderProjectIsolationTests(TestCase):
                     previous = published.read_bytes()
                     batches = set((root / 'runtime/datasets').iterdir())
                     original = renderer.verify_sales_summary
-                    def mark_during_publication(signature):
-                        marker.touch()
+                    def replace_during_publication(signature):
+                        staged = root / '.鸿蒙智行销量数据汇总.uuid.refreshing.xlsx'
+                        self.write_book(staged, '新销量')
+                        staged.replace(root / SUMMARY_NAME)
                         original(signature)
-                    with patch.object(renderer, 'verify_sales_summary', side_effect=mark_during_publication), self.assertRaises(SalesSummaryRefreshing):
+                    with patch.object(renderer, 'verify_sales_summary', side_effect=replace_during_publication), self.assertRaises(SalesSummaryRefreshing):
                         generator.build(root, output, static=static, publish_only=publish_only)
                     self.assertEqual(published.read_bytes(), previous)
                     self.assertEqual(set((root / 'runtime/datasets').iterdir()), batches)
-                    marker.unlink()
 
     def test_unmapped_import_is_logged_and_kept_in_raw_for_both_outputs(self):
         with TemporaryDirectory() as folder:

@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from .config import DISPLAY_CONFIG_KEYS, load_config
-from .data_paths import SALES_SUMMARY, SalesSummaryRefreshing, dynamic_log_directory, order_workbooks
+from .data_paths import SALES_SUMMARY, SalesSummaryRefreshing, dynamic_log_directory, is_input_workbook, order_workbooks
 from .model_identity import PINNED_CAMPAIGN, STAGE_SOURCE_NAME, CampaignNotPublished, campaign_edition
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,12 +153,10 @@ _ORDER_REPORT_STEMS = tuple(Path(name).stem.removeprefix("鸿蒙智行").casefol
 
 
 def watched_workbook(name: str) -> bool:
-    filename = name.casefold()
-    if not filename.endswith(".xlsx") or filename.startswith("~$"):
+    if not is_input_workbook(name):
         return False
-    if "销量数据汇总" in filename:
-        return filename == SALES_SUMMARY.casefold()
-    return filename[:-5].removeprefix("鸿蒙智行").startswith(_ORDER_REPORT_STEMS)
+    filename = name.casefold()
+    return filename == SALES_SUMMARY.casefold() or filename[:-5].removeprefix("鸿蒙智行").startswith(_ORDER_REPORT_STEMS)
 
 
 def refresh_key(signature):
