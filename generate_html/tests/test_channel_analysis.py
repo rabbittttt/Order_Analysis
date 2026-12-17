@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import json
 import unittest
 from datetime import date
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from openpyxl import Workbook
 from openpyxl.utils.datetime import to_excel
 
 from core.excel import WorkbookItem, WorkbookStore, _quantity_field
+from core.model_identity import PINNED_CAMPAIGN, campaign_batch
 from core.models import Subject
 from modules import channel_analysis as channel
 
@@ -39,6 +42,48 @@ class ChannelAnalysisTests(unittest.TestCase):
     def row(self, dashboard, grain="day", period=None, index=0):
         view = dashboard.views[grain]
         return view["pages"][period or view["default_period"]]["sections"][0]["data"]["rows"][index]
+
+    def test_published_denominators_stay_in_the_order_batch(self):
+        store = self.store(self.book(["2026-01-01"], [
+            ["门店类型", "数量", A, 40], [None, None, B, 10],
+            ["贡献订单门店数", "数量", A, 4],
+        ]))
+        with TemporaryDirectory() as directory:
+            store.input_dir = Path(directory)
+            path = store.input_dir / PINNED_CAMPAIGN
+
+            def publish(revision, **values):
+                path.write_text(json.dumps(dict(schemaVersion=1, revision=revision, **values)), encoding="utf-8")
+
+            publish(1)
+            self.assertEqual(self.row(self.build(store))["store_count"], channel.CHANNEL_STORE_COUNTS["问界"][A])
+            counts = {"问界": {A: 50}, "智界": {A: 3}, MODEL: {B: 0}}
+            publish(2, channelStores=counts)
+            with campaign_batch(store.input_dir):
+                publish(3, channelStores={})
+                dashboard = self.build(store)
+                row = self.row(dashboard)
+                self.assertEqual(row["store_count"], 50)
+                self.assertEqual(row["active_rate"], .08)
+                self.assertEqual(row["productivity"], .8)
+                self.assertEqual(self.row(dashboard, index=1)["store_count"], 0)
+            self.assertIsNone(self.row(self.build(store))["store_count"])
+            group = Subject("group", "鸿蒙智行", "group")
+            self.assertEqual(channel._store_counts(group, counts), {A: 53})
+            publish(4, channelStores={"问界": {A: -1}})
+            with self.assertRaisesRegex(ValueError, "渠道门店数"):
+                self.build(store)
+
+    def test_legacy_seed_is_only_written_once_outside_runtime(self):
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory) / "orderiq" / "runtime"
+            channel.seed_channel_stores(runtime)
+            path = runtime.parent / "channel-stores-legacy.json"
+            self.assertEqual(json.loads(path.read_bytes()), channel.CHANNEL_STORE_COUNTS)
+            with patch.dict(channel.CHANNEL_STORE_COUNTS, {"问界": {A: 7}}, clear=True):
+                channel.seed_channel_stores(runtime)
+            self.assertEqual(json.loads(path.read_bytes()), channel.CHANNEL_STORE_COUNTS)
+            self.assertFalse(runtime.exists())
 
     def test_original_share_formulas_and_absolute_changes(self):
         book = self.book(["2026-01-02", "2026-01-01"], [

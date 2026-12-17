@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import json
 import logging
 import math
 import re
+from functools import lru_cache
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from core.components import kpi, section
 from core.excel import WorkbookStore, _daily_period, _period_sort, clean_text, compact_diagnostic_ranges, compact_text, display_period
+from core.model_identity import campaign_edition
 from core.models import Dashboard, SourceRef, Subject
 
 
 LOGGER = logging.getLogger(__name__)
 
-# 品牌渠道阵地总数：可直接修改；车型默认继承父品牌，不跨品牌借用分母。
+# 旧批次的冻结基线。新配置仅在车型配置 → 车型资料 → 渠道门店数维护。
 # 渠道名称原样对应 Excel 的“分类”列，不做别名归类。
 # 显式设为 0 的渠道在看板中隐藏；未配置不等于 0，仍保留原始分类。
 CHANNEL_STORE_COUNTS = {
@@ -26,9 +31,7 @@ CHANNEL_STORE_COUNTS = {
     "享界": {"享界用户中心": 14, "鸿蒙智行用户中心": 344, "华为旗舰店": 11,
            "华为授权体验店": 100, "华为智能生活馆": 387},
 }
-# 可选主体覆盖，例如 {"问界": {"华为授权体验店": 90},
-# "问界 M9 2026款": {"华为授权体验店": 75}}。
-# 优先级：车型自身 > 父品牌覆盖 > 上面的品牌配置。
+# 兼容旧批次的主体覆盖。优先级：车型自身 > 父品牌覆盖 > 品牌配置。
 # 集团各渠道按品牌生效配置相加（含品牌覆盖，共用门店也累加）；
 # 不叠加车型覆盖，也不单独设置集团覆盖。
 CHANNEL_STORE_COUNTS_BY_SUBJECT: dict[str, dict[str, int | float | None]] = {}
@@ -129,21 +132,55 @@ def _parse_channels(sheet, grain):
     return channels, parsed
 
 
-def _store_counts(subject):
+def seed_channel_stores(data_dir):
+    """Expose legacy values once for migration, outside the web and batch directories."""
+    root = data_dir.resolve().parent
+    if root.name != "orderiq":
+        return
+    path = root / "channel-stores-legacy.json"
+    if path.exists():
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    baseline = {brand: dict(counts) for brand, counts in CHANNEL_STORE_COUNTS.items()}
+    for name, overrides in CHANNEL_STORE_COUNTS_BY_SUBJECT.items():
+        baseline.setdefault(name, {}).update(overrides)
+    with NamedTemporaryFile(dir=root, delete=False, encoding="utf-8", mode="w") as stream:
+        json.dump(baseline, stream, ensure_ascii=False)
+    Path(stream.name).replace(path)
+
+
+@lru_cache(maxsize=3)
+def _published_stores(payload):
+    edition = json.loads(payload)
+    if "channelStores" not in edition:
+        return None
+    stores = edition["channelStores"]
+    if not isinstance(stores, dict) or any(
+        not subject.strip() or not isinstance(counts, dict)
+        or any(not key.strip() or type(n) is not int or not 0 <= n <= 9007199254740991 for key, n in counts.items())
+        for subject, counts in stores.items()
+    ):
+        raise ValueError("已发布的渠道门店数无效，请在车型配置中核对")
+    return stores
+
+
+def _store_counts(subject, published=None):
+    brands = CHANNEL_STORE_COUNTS if published is None else published
+    overrides = CHANNEL_STORE_COUNTS_BY_SUBJECT if published is None else published
     if subject.type == "group":
         counts = {}
         for brand in CHANNEL_STORE_COUNTS:
-            for name, value in _store_counts(Subject(brand, brand, "brand")).items():
+            for name, value in _store_counts(Subject(brand, brand, "brand"), published).items():
                 number = _number(value)
                 previous = counts.get(name, 0)
                 counts[name] = previous + number if previous is not None and number is not None else None
         return counts
     brand = subject.parent if subject.type == "generation" else subject.name if subject.type == "brand" else None
-    counts = dict(next((value for key, value in CHANNEL_STORE_COUNTS.items()
+    counts = dict(next((value for key, value in brands.items()
                         if brand and compact_text(key) == compact_text(brand)), {}))
     subjects = ([subject.parent] if subject.type == "generation" and subject.parent else []) + [subject.name]
     for name in subjects:
-        override = next((value for key, value in CHANNEL_STORE_COUNTS_BY_SUBJECT.items()
+        override = next((value for key, value in overrides.items()
                          if compact_text(key) == compact_text(name)), {})
         counts.update(override)
     return counts
@@ -181,7 +218,9 @@ class ChannelAnalysisModule:
     def build(self, store: WorkbookStore, subject: Subject) -> Dashboard | None:
         views, sources = {}, []
         inconsistencies = {}
-        configured = _store_counts(subject)
+        edition = campaign_edition(store.input_dir)
+        published = _published_stores(edition.payload) if edition is not None else None
+        configured = _store_counts(subject, published)
         for grain in ("day", "week", "month"):
             found = store.find_subject_sheet("大定选配比例", subject.name, grain)
             if not found:

@@ -59,6 +59,8 @@ def main() -> None:
                                open_browser=not args.no_open, check_seconds=args.check_seconds,
                                stable_seconds=args.stable_seconds, no_sync=args.no_sync)
         return
+    from modules.channel_analysis import seed_channel_stores
+    seed_channel_stores(args.data_dir)
     app = create_app(
         args.data_dir, args.state_dir,
         web_dir=args.web_dir, allowed_hosts=args.allowed_host,
