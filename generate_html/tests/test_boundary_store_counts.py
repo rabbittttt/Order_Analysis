@@ -207,7 +207,7 @@ class BoundaryStoreCountTests(unittest.TestCase):
         self.assertEqual(self.cells(sheet, ("门店类型", "数量")), [10])
         self.assertIn("多文件数值冲突", "\n".join(logs.output))
 
-    def test_channel_dashboard_receives_exact_count_and_uses_its_configured_denominator(self):
+    def test_merged_week_store_count_cannot_substitute_for_missing_daily_counts(self):
         items = [self.source(index, value, filename=filename.replace("锁单", "大定"))
                  for index, (value, filename) in enumerate(zip([0, 3], FILENAMES))]
         store = WorkbookStore(Path("."))
@@ -216,9 +216,10 @@ class BoundaryStoreCountTests(unittest.TestCase):
         with self.assertLogs("core.excel", level="INFO"):
             dashboard = ChannelAnalysisModule().build(store, Subject("鸿蒙智行", "鸿蒙智行", "group"))
         row = dashboard.views["week"]["pages"]["26WK01"]["sections"][0]["data"]["rows"][0]
-        self.assertEqual(row["active_count"], 3)
+        self.assertIsNone(row["active_count"])
         self.assertEqual(row["count"], 21)
-        self.assertEqual(row["active_rate"], 3 / row["store_count"])
+        self.assertIsNone(row["active_rate"])
+        self.assertEqual(row["productivity"], 21 / row["store_count"])
 
 
 if __name__ == "__main__":

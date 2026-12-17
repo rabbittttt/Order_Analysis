@@ -5,7 +5,7 @@ import logging
 import math
 import re
 from calendar import monthrange
-from datetime import date
+from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -101,7 +101,8 @@ def _parse_channels(sheet, grain):
     columns = _period_columns(sheet, grain)
     periods = sorted(set(columns.values()), key=_period_sort)
     parsed = {period: {} for period in periods}
-    source_rows = list(_channel_rows(sheet))
+    # Weekly/monthly contributing-store counts are distinct counts, not sums of store-days.
+    source_rows = [row for row in _channel_rows(sheet) if grain == "day" or row[2] != "active_count"]
     # Only the original 门店类型 block defines categories and their order.
     # Legacy contributing-store rows can fill matching names, never add aliases.
     channels = list(dict.fromkeys(channel for _, channel, field, priority in source_rows
@@ -112,7 +113,7 @@ def _parse_channels(sheet, grain):
     # legacy value; a newer export must not erase old-format historical periods.
     matches = getattr(sheet, "_source_matches", None)
     new_cells = None
-    if matches:
+    if matches and grain == "day":
         new_cells = set()
         for _, original in matches:
             source_periods = _period_columns(original, grain).values()
@@ -227,12 +228,12 @@ def _period_bounds(grain, period, cutoff):
 def _store_basis(timeline, grain, period, cutoff):
     """Weight snapshots by covered calendar days. Missing counts cannot be treated as zero."""
     if len(timeline) == 1:
-        return timeline[0][1], timeline[0][1]
+        return timeline[0][1]
     try:
         first, last = _period_bounds(grain, period, cutoff)
     except ValueError:
         LOGGER.warning("无法识别渠道分析周期 %s，门店数及相关比率留空", period)
-        return {}, {}
+        return {}
     parts = []
     end = last.toordinal() + 1
     for start, counts in reversed(timeline):
@@ -244,17 +245,16 @@ def _store_basis(timeline, grain, period, cutoff):
         if start <= first:
             break
     if len(parts) == 1:
-        return parts[0][1], parts[0][1]
+        return parts[0][1]
     days = (last - first).days + 1
-    means, peaks = {}, {}
+    means = {}
     for channel in dict.fromkeys(name for _, counts in parts for name in counts):
         values = [(duration, _number(counts.get(channel))) for duration, counts in parts]
         if any(n is None for _, n in values):
-            means[channel] = peaks[channel] = None
+            means[channel] = None
         else:
             means[channel] = math.fsum(duration * n for duration, n in values) / days
-            peaks[channel] = max(n for _, n in values)
-    return means, peaks
+    return means
 
 
 def _delta(current, previous):
@@ -266,17 +266,56 @@ def _complete_sum(rows, field):
     return sum(values) if values and all(value is not None for value in values) else None
 
 
-def _totals(rows, configured, peaks):
+def _daily_window(daily, grain, period, cutoff):
+    """Only use a complete ISO week or month through the report cutoff, including zero days."""
+    if not daily:
+        return []
+    try:
+        first, last = _period_bounds(grain, period, cutoff)
+        return [daily[(first + timedelta(days=i)).isoformat()] for i in range((last - first).days + 1)]
+    except (KeyError, ValueError):
+        return []
+
+
+def _apply_daily_metrics(row, days):
+    """The period order count is the capacity fallback. Distinct store counts never are."""
+    if not days:
+        return
+    orders = _complete_sum(days, "count")
+    if orders is not None:
+        row["daily_order_sum"] = orders
+        row["productivity"] = orders / row["store_count"] if row["store_count"] else None
+
+    active = _complete_sum(days, "active_count")
+    if active is None:
+        return
+    row["active_count"] = active / len(days)
+    stores = _complete_sum(days, "store_count")
+    if not stores or not row["store_count"]:
+        return
+    # A closed day with zero sales counts as a calendar day. An impossible daily count
+    # cannot be hidden by other days or channels with spare capacity.
+    if any(day["active_rate"] is None and not day["store_count"] == day["active_count"] == 0 for day in days):
+        return
+    row["active_store_days"] = active
+    row["store_days"] = stores
+    row["active_rate"] = active / stores
+
+
+def _totals(rows, configured, *, daily):
     count = _complete_sum(rows, "count")
-    active = _complete_sum(rows, "active_count")
+    active = _complete_sum(rows, "active_count") if daily else None
     denominators = [_number(value) for value in configured.values()]
     total = sum(denominators) if denominators and all(value is not None for value in denominators) else None
     # Include every configured channel in the denominator, even if its source
     # row is absent. An unconfigured channel with activity leaves coverage unknown.
-    if any(row["store_count"] is None and (row["count"] != 0 or row["active_count"] != 0) for row in rows):
-        total = None
-    inconsistent = any(row["active_count"] is not None and _number(peaks.get(row["channel"])) is not None
-                       and row["active_count"] > _number(peaks[row["channel"]]) for row in rows)
+    for row in rows:
+        no_activity = row["active_count"] == 0 or (not daily and row["active_count"] is None)
+        if row["store_count"] is None and (row["count"] != 0 or not no_activity):
+            total = None
+            break
+    inconsistent = daily and any(row["active_count"] is not None and row["store_count"] is not None
+                                 and row["active_count"] > row["store_count"] for row in rows)
     return {"count": count, "active_count": active, "store_count": total,
             "active_rate": active / total if active is not None and total and not inconsistent else None,
             "productivity": count / total if count is not None and total else None}
@@ -292,7 +331,8 @@ class ChannelAnalysisModule:
         edition = campaign_edition(store.input_dir)
         published = _published_stores(edition.payload) if edition is not None else [(date.min, None)]
         timeline = [(start, _store_counts(subject, stores)) for start, stores in published]
-        cutoff = None
+        cutoff = daily_source = None
+        daily = {}
         for grain in ("day", "week", "month"):
             found = store.find_subject_sheet("大定选配比例", subject.name, grain)
             if not found:
@@ -302,19 +342,23 @@ class ChannelAnalysisModule:
             if not channels or not any(value is not None for period in parsed.values()
                                        for row in period.values() for value in row.values()):
                 continue
-            source = SourceRef(item.path.name, sheet.title, "门店类型（数量 / 占比 / 贡献门店数，兼容原贡献订单门店数）")
+            is_day = grain == "day"
+            source = SourceRef(item.path.name, sheet.title, "门店类型（数量 / 占比 / 贡献门店数，兼容原贡献订单门店数）"
+                               if is_day else "门店类型（数量 / 占比）")
             sources.append(source)
             periods = list(parsed)
-            if len(timeline) > 1 and grain == "day":
-                # Exclude blank template columns, but an explicit zero is still a reporting day.
-                for stamp, entries in parsed.items():
-                    if any(row.get("count") is not None or row.get("active_count") is not None
-                           for row in entries.values()):
-                        try:
-                            cutoff = date.fromisoformat(stamp)
-                        except ValueError:
-                            continue
-            if len(timeline) > 1 and grain != "day":
+            # A later populated column closes earlier periods even if by天 ends sooner.
+            latest = next((p for p in reversed(periods) if any(
+                row.get("count") is not None or row.get("active_count") is not None
+                for row in parsed[p].values())), None)
+            if is_day:
+                daily_source = source
+                if latest:
+                    try:
+                        cutoff = date.fromisoformat(latest)
+                    except ValueError:
+                        pass
+            else:
                 # A subject may have stopped selling before the workbook's actual cutoff.
                 sources_found = getattr(sheet, "_source_matches", None) or [(item, sheet)]
                 for source_item, _ in sources_found:
@@ -323,16 +367,16 @@ class ChannelAnalysisModule:
                         cutoff = bounds[1]
             history, previous = [], {}
             for period, values in parsed.items():
-                configured, peaks = _store_basis(timeline, grain, period, cutoff)
+                through = cutoff if period == latest else None
+                configured = _store_basis(timeline, grain, period, through)
+                window = _daily_window(daily, grain, period, through) if not is_day else []
                 rows = []
                 for channel in channels:
                     original = values.get(channel, {})
                     count, share, active = (original.get(field) for field in ("count", "share", "active_count"))
                     total = _number(configured.get(channel))
                     denominator = total if total is not None and total > 0 else None
-                    # A distinct weekly/monthly count can exceed a weighted mean without exceeding capacity.
-                    peak = _number(peaks.get(channel))
-                    inconsistent = active is not None and peak is not None and active > peak
+                    inconsistent = active is not None and total is not None and active > total
                     if inconsistent:
                         issue = inconsistencies.setdefault(channel, {"periods": {}, "sources": [], "examples": [], "count": 0})
                         issue["count"] += 1
@@ -346,35 +390,47 @@ class ChannelAnalysisModule:
                            "active_count": active,
                            "active_rate": active / denominator if active is not None and denominator and not inconsistent else None,
                            "productivity": count / denominator if count is not None and denominator else None}
+                    if window and all(channel in items for items, _ in window):
+                        _apply_daily_metrics(row, [items[channel] for items, _ in window])
                     prior = previous.get(channel, {})
                     for field in ("count", "share", "active_rate", "productivity"):
                         row[f"previous_{field}"] = prior.get(field)
                         row[f"{field}_change"] = _delta(row[field], prior.get(field))
                     rows.append(row)
-                history.append({"period": period, "rows": rows, "totals": _totals(rows, configured, peaks)})
+                totals = _totals(rows, configured, daily=is_day)
                 previous = {row["channel"]: row for row in rows}
+                if is_day:
+                    daily[period] = (previous, totals)
+                elif window and all(items.keys() == previous.keys() for items, _ in window):
+                    _apply_daily_metrics(totals, [day for _, day in window])
+                history.append({"period": period, "rows": rows, "totals": totals})
 
             pages = {}
-            basis = "当日门店数" if grain == "day" else "日均门店数"
+            basis = "当日门店数" if is_day else "日均门店数"
+            active_label = "出单门店数" if is_day else "日均出单门店数"
+            rate_label = "出单率" if is_day else "日均出单率"
+            rate_note = "出单门店数 / 当日门店数" if is_day else "逐日出单门店数之和 / 逐日门店数之和"
             for entry in history:
                 period, rows = entry["period"], entry["rows"]
                 totals = entry["totals"]
                 count, active, rate, productivity = (totals[key] for key in ("count", "active_count", "active_rate", "productivity"))
+                capacity_source = daily_source if "daily_order_sum" in totals else source
+                orders_label = "逐日留存大定之和" if "daily_order_sum" in totals else "留存大定"
                 pages[period] = {
                     "kpis": [
                         kpi("渠道留存大定", count, "单", "门店类型原始数量合计", "blue"),
-                        kpi("出单门店数", active, "家", "当期贡献订单门店", "green"),
-                        kpi("出单门店比例", rate * 100 if rate is not None else None, "%", f"出单门店数 / {basis}", "purple"),
-                        kpi("单店产能", productivity, "单/店", f"留存大定 / {basis}", "orange"),
+                        kpi(active_label, active, "家", "当日贡献订单门店" if is_day else "逐日出单门店数之和 / 天数", "green"),
+                        kpi(rate_label, rate * 100 if rate is not None else None, "%", rate_note, "purple"),
+                        kpi("单店产能", productivity, "单/店", f"{orders_label} / {basis}", "orange"),
                     ],
                     "sections": [section("channel_panel", title,
                                          {"metric": metric, "period": period, "rows": rows, "history": history,
-                                          "totals": totals, "store_basis": basis},
-                                         meta, source=source)
-                                 for metric, title, meta in (
-                                     ("sales", "各渠道留存大定及占比", "直接读取门店类型原始数量和占比"),
-                                     ("stores", "贡献订单门店", f"出单门店数 / 该渠道{basis}"),
-                                     ("capacity", "单店产能", f"留存大定 / 该渠道{basis}"))],
+                                          "totals": totals, "store_basis": basis, "daily_average": not is_day},
+                                         meta, source=panel_source)
+                                 for metric, title, meta, panel_source in (
+                                     ("sales", "各渠道留存大定及占比", "直接读取门店类型原始数量和占比", source),
+                                     ("stores", "贡献订单门店" if is_day else "日均出单门店", rate_note, daily_source),
+                                     ("capacity", "单店产能", f"{orders_label} / 该渠道{basis}", capacity_source))],
                 }
             views[grain] = {"periods": periods, "default_period": periods[-1], "pages": pages}
         grain_labels = {"day": "日", "week": "周", "month": "月"}

@@ -1119,15 +1119,24 @@
     const storeCell=value=>showStores?`<td class="channel-store-count" data-store-count="${channelKnown(value)?value:''}">${channelValue(value)}</td>`:'';
     const valuesFor=name=>history.map(entry=>channelRow(entry,name)?.[key]);
     const cells=(values,name)=>values.map((value,index)=>{
-      const entry=history[index],stores=name?channelRow(entry,name)?.store_count:entry.totals?.store_count;
-      const title=showStores || key==='active_rate'?` title="${esc(entry.period)} · ${esc(basis)} ${channelValue(stores)} 家"`:'';
+      const entry=history[index],row=name?channelRow(entry,name):entry.totals;
+      let detail='';
+      if(key==='active_rate'&&data.daily_average){
+        detail=channelKnown(value)?channelStoreVolume(data,row):'日数据不完整或门店数无效';
+      }else if(showStores||key==='active_rate'){
+        detail=`${basis} ${channelValue(row?.store_count)} 家`;
+        if(showStores&&data.daily_average){
+          detail+=channelKnown(row?.daily_order_sum)?` · 逐日合计 ${channelValue(row.daily_order_sum)} 单`:` · 周期原表 ${channelValue(row?.count)} 单`;
+        }
+      }
+      const title=detail?` title="${esc(entry.period)} · ${esc(detail)}"`:'';
       return `<td${title} data-period="${esc(entry.period)}" data-value="${channelKnown(value)?value:''}"${index===history.length-1?' class="channel-current-period"':''}>${channelValue(value,format)}</td>`;
     }).join('');
     const body=names.map(name=>{
       const current=channelRow({rows:data.rows},name),stores=key==='active_rate'?`<small>${basis==='日均门店数'?'本期日均':'本期'} ${channelValue(current?.store_count)} 家</small>`:'';
       return `<tr data-channel="${esc(name)}"><th scope="row"><span class="channel-row-heading"><i style="background:${channelColor(name,data.metric==='sales')}" aria-hidden="true"></i><span>${esc(name)}${stores}</span></span></th>${storeCell(current?.store_count)}${cells(valuesFor(name),name)}</tr>`;
     }).join('');
-    const total=totalKey?`<tfoot><tr data-channel="__total__"><th scope="row">${key==='active_rate'?'整体出单率':key==='productivity'?'整体单店产能':'合计'}</th>${storeCell(data.totals?.store_count)}${cells(history.map(entry=>entry.totals?.[totalKey]))}</tr></tfoot>`:'';
+    const total=totalKey?`<tfoot><tr data-channel="__total__"><th scope="row">${key==='active_rate'?'整体'+channelRateLabel(data):key==='productivity'?'整体单店产能':'合计'}</th>${storeCell(data.totals?.store_count)}${cells(history.map(entry=>entry.totals?.[totalKey]))}</tr></tfoot>`:'';
     return `<section class="channel-table-block"><div class="channel-subhead"><h3>${esc(label)}</h3><span>${esc(unit)}</span></div><div class="channel-matrix-scroll" data-channel-scroll tabindex="0" role="region" aria-label="${esc(label)}历史表，渠道${showStores?'及门店数':''}列固定，可横向滚动"><table class="channel-matrix" data-channel-table="${key}"><caption class="sr-only">${esc(label)}，${showStores?esc(basis)+'为所选期数值，':''}各渠道为行、历史周期为列</caption><colgroup><col class="channel-name-col">${showStores?'<col class="channel-store-col">':''}${history.map(()=>'<col class="channel-period-col">').join('')}</colgroup><thead><tr><th scope="col">门店渠道</th>${showStores?`<th scope="col" class="channel-store-count" title="${esc(data.period)} · ${esc(basis)}（家）">${basis==='日均门店数'?'日均门店':'门店数'}</th>`:''}${history.map((entry,index)=>`<th scope="col" data-period="${esc(entry.period)}"${index===history.length-1?' class="channel-current-period"':''}>${esc(entry.period)}</th>`).join('')}</tr></thead><tbody>${body}</tbody>${total}</table></div></section>`;
   }
   function channelAxisMax(values){
@@ -1147,10 +1156,22 @@
     values.forEach((value,index)=>{if(!channelKnown(value)){connected=false;return}path+=`${connected?'L':'M'}${((index+.5)*g.step).toFixed(2)} ${(g.bottom-value/maximum*(g.bottom-g.top)).toFixed(2)} `;connected=true;});
     return path;
   }
+  function channelRateLabel(data){return data.daily_average?'日均出单率':'出单率'}
+  function channelStoreVolume(data,row){
+    if(data.daily_average){
+      if(!channelKnown(row?.active_rate))return '';
+      return `${channelValue(row.active_store_days)} / ${channelValue(row.store_days)} 店次`;
+    }
+    return `${channelValue(row?.active_count)} / ${channelValue(row?.store_count)} 家`;
+  }
+  function channelRateDetail(data,row,separator){
+    const volume=channelStoreVolume(data,row);
+    return channelValue(row?.active_rate,'percent')+(volume?separator+volume:'');
+  }
   function channelPeriodDescription(data,entry,names){
     const parts=[String(entry.period)];
     if(data.metric==='sales')parts.push('总留存大定 '+channelValue(entry.totals?.count)+' 单');
-    names.forEach(name=>{const row=channelRow(entry,name);parts.push(data.metric==='sales'?`${name} ${channelValue(row?.count)} 单，占比 ${channelValue(row?.share,'percent')}`:data.metric==='stores'?`${name} 出单率 ${channelValue(row?.active_rate,'percent')}，${channelValue(row?.active_count)} / ${channelValue(row?.store_count)} 家`:`${name} ${channelValue(row?.productivity,'capacity')} 单/店/本周期`)});
+    names.forEach(name=>{const row=channelRow(entry,name);parts.push(data.metric==='sales'?`${name} ${channelValue(row?.count)} 单，占比 ${channelValue(row?.share,'percent')}`:data.metric==='stores'?`${name} ${channelRateLabel(data)} ${channelRateDetail(data,row,'，')}`:`${name} ${channelValue(row?.productivity,'capacity')} 单/店/本周期`)});
     return parts.join('；');
   }
   function channelPointOverlays(data,history,names,g){
@@ -1161,12 +1182,13 @@
   }
   function channelHistoryChart(data,history,names){
     const sales=data.metric==='sales',stores=data.metric==='stores',key=stores?'active_rate':'productivity',format=stores?'percent':'capacity',g=channelChartGeometry(history,names,sales||stores);
+    const title=sales?'渠道占比与留存大定总量':stores?`各渠道${channelRateLabel(data)}趋势`:'各渠道单店产能趋势';
     const totals=history.map(entry=>entry.totals?.count),totalMax=channelAxisMax(totals);
     const sums=history.map(entry=>{const values=names.map(name=>channelRow(entry,name)?.share);return values.every(channelKnown)?values.reduce((sum,value)=>sum+value,0):null});
     const lineValues=names.map(name=>history.map(entry=>channelRow(entry,name)?.[key]));
     const leftMax=sales?Math.max(1,Math.ceil(Math.max(0,...sums.filter(channelKnown))*4-1e-10)/4):channelAxisMax(lineValues.flat());
     if(!sales&&!lineValues.flat().some(channelKnown)){
-      const unconfigured=!(data.rows||[]).some(row=>channelKnown(row.store_count)),title=stores?'各渠道出单门店比例趋势':'各渠道单店产能趋势',message=unconfigured?'未配置该主体的门店总数':stores?'暂无可用的出单门店比例数据':'暂无可用的单店产能数据';
+      const unconfigured=!(data.rows||[]).some(row=>channelKnown(row.store_count)),message=unconfigured?'未配置该主体的门店总数':stores?`暂无可用的${channelRateLabel(data)}数据`:'暂无可用的单店产能数据';
       return `<section class="channel-chart-block"><div class="channel-subhead"><h3>${title}</h3></div><div class="channel-chart-empty" data-channel-chart role="status"><strong>${message}</strong><p>${unconfigured?'维护当前主体的渠道门店总数后，重新生成看板即可查看。':'当前历史范围内数据缺失，表格以 — 保留。'}</p></div>${channelLegend(names,false)}<div class="channel-tooltip" data-channel-tooltip hidden role="tooltip"></div></section>`;
     }
     const grid=[0,.25,.5,.75,1].map(ratio=>{const y=g.bottom-ratio*(g.bottom-g.top);return `<line x1="0" x2="${g.width}" y1="${y}" y2="${y}"/>`}).join('');
@@ -1186,14 +1208,25 @@
       }
     }
     const xLabels=history.map((entry,index)=>{const x=(index+.5)*g.step,label=String(entry.period).replace(/^20(\d{2})[-/](\d{2})[-/](\d{2})$/,'$2-$3');return `<text class="channel-axis-label" x="${x}" y="${g.bottom+20}" text-anchor="middle">${esc(label)}<title>${esc(entry.period)}</title></text>`}).join('');
-    const title=sales?'渠道占比与留存大定总量':stores?'各渠道出单门店比例趋势':'各渠道单店产能趋势',leftUnit=sales?'渠道销量占比（%）':stores?'出单门店比例（%）':'单店产能（单/店/本周期）';
+    const leftUnit=sales?'渠道销量占比（%）':stores?`${channelRateLabel(data)}（%）`:'单店产能（单/店/本周期）';
     return `<section class="channel-chart-block"><div class="channel-subhead"><h3>${title}</h3></div><div class="channel-chart-visual"><div class="channel-axis-units"><span>${leftUnit}</span>${sales?'<span>总留存大定（单）</span>':''}</div><div class="channel-chart-frame ${sales?'channel-dual-axis':'channel-single-axis'}" data-channel-chart style="--channel-chart-height:${g.height}px">${channelAxisMarkup(leftMax,sales||stores?'percent':'capacity',g,'left')}<div class="channel-plot-scroll" data-channel-scroll tabindex="0" role="region" aria-label="${title}，左右方向键可查看各周期"><svg width="${g.width}" height="${g.height}" viewBox="0 0 ${g.width} ${g.height}" role="group" aria-label="${title}"><g class="channel-chart-grid">${grid}</g>${marks}${xLabels}${channelPointOverlays(data,history,names,g)}</svg></div>${sales?channelAxisMarkup(totalMax,'number',g,'right'):''}</div>${channelLegend(names,sales)}</div><p class="channel-chart-note">${sales?'柱：原始销量占比；线：总留存大定。':'每条线对应一个渠道。'}悬停或聚焦周期查看明细，缺失数据保留空缺。</p><div class="channel-tooltip" data-channel-tooltip hidden role="tooltip"></div></section>`;
   }
   function renderChannelPanel(data){
     const id=String(channelPanelData.size),history=channelHistory(data),names=channelNames(data,history);channelPanelData.set(id,data);
-    const tables=data.metric==='sales'?channelHistoryMatrix(data,history,names,'count','渠道留存大定','number','单','count')+channelHistoryMatrix(data,history,names,'share','渠道销量占比','percent','%'):data.metric==='stores'?channelHistoryMatrix(data,history,names,'active_count','贡献订单门店数量','number','家','active_count')+channelHistoryMatrix(data,history,names,'active_rate','贡献订单门店比例','percent','%','active_rate'):channelHistoryMatrix(data,history,names,'productivity','渠道单店产能','capacity','单/店/本周期','productivity');
     const basis=data.store_basis||'门店总数';
-    const note=data.metric==='sales'?'留存大定数量和占比直接读取门店类型指标。':data.metric==='stores'?`出单门店比例 = 当期出单门店数 ÷ 该渠道${esc(basis)}。`:`单店产能 = 当期渠道留存大定 ÷ 该渠道${esc(basis)}。`;
+    const matrix=(...args)=>channelHistoryMatrix(data,history,names,...args);
+    let tables,note;
+    if(data.metric==='sales'){
+      tables=matrix('count','渠道留存大定','number','单','count')+matrix('share','渠道销量占比','percent','%');
+      note='留存大定数量和占比直接读取门店类型指标。';
+    }else if(data.metric==='stores'){
+      tables=matrix('active_count',data.daily_average?'日均出单门店数':'出单门店数','number','家','active_count')
+        +matrix('active_rate',channelRateLabel(data),'percent','%','active_rate');
+      note=data.daily_average?'日均出单率 = 逐日出单门店数之和 ÷ 逐日门店数之和。':`出单率 = 当期出单门店数 ÷ 该渠道${esc(basis)}。`;
+    }else{
+      tables=matrix('productivity','渠道单店产能','capacity','单/店/本周期','productivity');
+      note=`单店产能 = 当期渠道留存大定 ÷ 该渠道${esc(basis)}。`;
+    }
     return `<div class="channel-panel" data-channel-panel="${id}" data-channel-metric="${esc(data.metric)}"><div class="channel-panel-intro"><p>${note}</p><span>截至 ${esc(data.period)} · ${history.length} 个周期 · 向左查看历史</span></div><div class="channel-history-grid"><div class="channel-history-tables">${tables}</div>${channelHistoryChart(data,history,names)}</div></div>`;
   }
   function refreshChannelCapacityAxis(scroll){
@@ -1249,7 +1282,7 @@
       const history=channelHistory(data),names=channelNames(data,history),chart=root.querySelector('.channel-chart-block'),tooltip=root.querySelector('[data-channel-tooltip]');
       const showPoint=target=>{
         const entry=history[Number(target.dataset.channelPoint)];if(!entry)return;
-        tooltip.innerHTML=`<strong>${esc(entry.period)}${data.metric==='sales'?` · 总留存大定 ${channelValue(entry.totals?.count)} 单`:''}</strong><ul>${names.map(name=>{const row=channelRow(entry,name),value=data.metric==='sales'?`${channelValue(row?.count)} 单 · ${channelValue(row?.share,'percent')}`:data.metric==='stores'?`${channelValue(row?.active_rate,'percent')} · ${channelValue(row?.active_count)} / ${channelValue(row?.store_count)} 家`:`${channelValue(row?.productivity,'capacity')} 单/店`;return `<li><span><i style="background:${channelColor(name,data.metric==='sales')}"></i>${esc(name)}</span><b>${value}</b></li>`}).join('')}</ul>`;
+        tooltip.innerHTML=`<strong>${esc(entry.period)}${data.metric==='sales'?` · 总留存大定 ${channelValue(entry.totals?.count)} 单`:''}</strong><ul>${names.map(name=>{const row=channelRow(entry,name),value=data.metric==='sales'?`${channelValue(row?.count)} 单 · ${channelValue(row?.share,'percent')}`:data.metric==='stores'?channelRateDetail(data,row,' · '):`${channelValue(row?.productivity,'capacity')} 单/店`;return `<li><span><i style="background:${channelColor(name,data.metric==='sales')}"></i>${esc(name)}</span><b>${value}</b></li>`}).join('')}</ul>`;
         tooltip.hidden=false;
         const chartBox=chart.getBoundingClientRect(),pointBox=target.getBoundingClientRect(),left=Math.min(Math.max(4,pointBox.left-chartBox.left+pointBox.width/2-tooltip.offsetWidth/2),Math.max(4,chart.clientWidth-tooltip.offsetWidth-4));
         tooltip.style.left=left+'px';tooltip.style.top=Math.max(46,pointBox.top-chartBox.top+16)+'px';

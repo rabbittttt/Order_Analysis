@@ -98,19 +98,117 @@ class ChannelAnalysisTests(unittest.TestCase):
         self.assertEqual(self.row(dashboard, period="2026-01-08")["store_count"], 135)
         first = self.row(dashboard, "week", "26WK02")
         self.assertEqual(first["store_count"], 120)
-        self.assertEqual(first["active_rate"], 121 / 120)
+        self.assertIsNone(first["active_rate"])
         self.assertEqual(first["productivity"], 2)
         self.assertEqual(self.row(dashboard, "week", "26WK03")["store_count"], 135)
         self.assertEqual(self.row(dashboard, "month", "25-12")["store_count"], 100)
         jan = self.row(dashboard, "month", "26-01")
         mean = (100 * 7 + 135 * 6) / 13
         self.assertEqual(jan["store_count"], mean)
-        self.assertAlmostEqual(jan["active_rate"], 26 / mean)
+        self.assertIsNone(jan["active_rate"])
         self.assertAlmostEqual(jan["productivity"], 260 / mean)
         self.assertAlmostEqual(jan["previous_productivity"], 1)
         panel = dashboard.views["month"]["pages"]["26-01"]["sections"][0]["data"]
         self.assertEqual(panel["totals"]["store_count"], mean)
         self.assertEqual(panel["store_basis"], "日均门店数")
+
+    def test_week_rolls_up_store_days_with_independent_changes_and_reordered_channels(self):
+        book = self.book([date(2026, 1, d) for d in range(5, 12)], [
+            ["门店类型", "数量", B, *([1] * 7)], [None, None, A, 20, 20, 20, 24, 24, 24, 24],
+            [None, "贡献门店数", A, 10, 10, 10, 12, 12, 12, 12], [None, None, B, *([1] * 7)],
+        ])
+        week = book.create_sheet(MODEL + "by周")
+        week.append(["指标", "统计类型", "分类", "26WK02"])
+        week.append(["门店类型", "数量", A, 180])
+        week.append([None, None, B, 7])
+        week.append([None, "贡献门店数", A, 99])
+        week.append([None, None, B, 1])
+        store = self.store(book)
+        with TemporaryDirectory() as directory:
+            store.input_dir = Path(directory)
+            data = dict(schemaVersion=1, revision=2, channelStores={"问界": {A: 100, B: 2}},
+                        channelStorePeriods={"2026-01-08": {"问界": {A: 120, B: 2}},
+                                             "2026-01-10": {"问界": {A: 120, B: 5}}})
+            (store.input_dir / PINNED_CAMPAIGN).write_text(json.dumps(data), encoding="utf-8")
+            board = self.build(store)
+        row = self.row(board, "week")
+        self.assertEqual((row["count"], row["daily_order_sum"]), (180, 156))
+        self.assertEqual((row["active_store_days"], row["store_days"]), (78, 780))
+        self.assertEqual(row["active_count"], 78 / 7)
+        self.assertEqual(row["active_rate"], .1)
+        self.assertAlmostEqual(row["productivity"], 1.4)
+        self.assertEqual(self.row(board, "week", index=1)["active_rate"], 7 / 20)
+        page = board.views["week"]["pages"]["26WK02"]
+        panels = {block["data"]["metric"]: block for block in page["sections"]}
+        self.assertEqual(panels["stores"]["source"]["sheet"], MODEL + "by天")
+        self.assertEqual(panels["capacity"]["source"]["sheet"], MODEL + "by天")
+        self.assertEqual(panels["sales"]["source"]["sheet"], MODEL + "by周")
+        totals = panels["sales"]["data"]["totals"]
+        self.assertEqual(totals["active_rate"], 85 / 800)
+        self.assertAlmostEqual(totals["productivity"], 163 * 7 / 800)
+        self.assertEqual([card["label"] for card in page["kpis"]][1:3], ["日均出单门店数", "日均出单率"])
+        self.assertEqual(page["kpis"][2]["value"], 85 / 800 * 100)
+
+    def test_month_store_days_and_orders_have_independent_completeness(self):
+        for orders, active, expected_orders, expected_rate in [
+            ([3, 8], [2, 2], 11, .2),
+            ([3, None], [2, 2], 30, .2),
+            ([3, 8], [2, None], 11, None),
+            ([3, 8], [2, 11], 11, None),
+            ([0, 0], [0, 0], 0, 0),
+        ]:
+            with self.subTest(orders=orders, active=active):
+                book = self.book(["2026-01-01", "2026-01-02"], [
+                    ["门店类型", "数量", A, *orders], [None, "贡献门店数", A, *active]])
+                month = book.create_sheet(MODEL + "by月")
+                month.append(["指标", "统计类型", "分类", "25-12", "26-01"])
+                month.append(["门店类型", "数量", A, 15, 30])
+                month.append([None, "贡献门店数", A, 3, 8])
+                with patch.dict(channel.CHANNEL_STORE_COUNTS, {"问界": {A: 10}}, clear=True):
+                    board = self.build(self.store(book))
+                row = self.row(board, "month")
+                self.assertEqual(row["active_rate"], expected_rate)
+                self.assertEqual(row["productivity"], expected_orders / 10)
+                self.assertEqual(row["previous_productivity"], 1.5)
+                page = board.views["month"]["pages"]["26-01"]
+                self.assertEqual(page["sections"][0]["data"]["totals"]["active_rate"], expected_rate)
+                self.assertEqual(page["sections"][2]["source"]["sheet"], MODEL + ("by月" if None in orders else "by天"))
+                old = self.row(board, "month", "25-12")
+                self.assertIsNone(old["active_rate"])
+                self.assertIsNone(old["active_count"])
+                self.assertEqual(old["productivity"], 1.5)
+
+    def test_no_partial_rollup_with_a_gap_or_at_rolling_export_start(self):
+        for dates in (["2026-01-01", "2026-01-03"], ["2026-01-02", "2026-01-03"]):
+            with self.subTest(dates=dates):
+                book = self.book(dates, [["门店类型", "数量", A, 3, 1], [None, "贡献门店数", A, 1, 1]])
+                month = book.create_sheet(MODEL + "by月")
+                month.append(["指标", "统计类型", "分类", "26-01"])
+                month.append(["门店类型", "数量", A, 20])
+                month.append([None, "贡献门店数", A, 4])
+                with patch.dict(channel.CHANNEL_STORE_COUNTS, {"问界": {A: 10}}, clear=True):
+                    row = self.row(self.build(self.store(book)), "month")
+                self.assertIsNone(row["active_count"])
+                self.assertIsNone(row["active_rate"])
+                self.assertEqual(row["productivity"], 2)
+
+    def test_closed_days_and_missing_configuration_are_distinct(self):
+        for first_day, expected in [({A: 0}, .2), ({}, None)]:
+            with self.subTest(first_day=first_day), TemporaryDirectory() as directory:
+                book = self.book(["2026-01-01", "2026-01-02"], [
+                    ["门店类型", "数量", A, 0, 5], [None, "贡献门店数", A, 0, 2]])
+                month = book.create_sheet(MODEL + "by月")
+                month.append(["指标", "统计类型", "分类", "26-01"])
+                month.append(["门店类型", "数量", A, 5])
+                store = self.store(book)
+                store.input_dir = Path(directory)
+                data = dict(schemaVersion=1, revision=2, channelStores={"问界": first_day},
+                            channelStorePeriods={"2026-01-02": {"问界": {A: 10}}})
+                (store.input_dir / PINNED_CAMPAIGN).write_text(json.dumps(data), encoding="utf-8")
+                row = self.row(self.build(store), "month")
+                self.assertEqual(row["active_count"], 1)
+                self.assertEqual(row["active_rate"], expected)
+                self.assertEqual(row["productivity"], 1 if first_day else None)
 
     def test_workbook_cutoff_includes_days_without_sales_for_one_model(self):
         book = self.book(["2026-01-05"], [["门店类型", "数量", A, 4]])
@@ -131,13 +229,12 @@ class ChannelAnalysisTests(unittest.TestCase):
     def test_calendar_mean_handles_zero_unknown_leap_year_and_year_boundary(self):
         periods = [(date.min, {A: 14, B: 5}), (date(2024, 2, 29), {A: 0}),
                    (date(2025, 1, 1), {A: 7})]
-        means, peaks = channel._store_basis(periods, "month", "2024-02", None)
+        means = channel._store_basis(periods, "month", "2024-02", None)
         self.assertEqual(means[A], 14 * 28 / 29)
-        self.assertEqual(peaks[A], 14)
         self.assertIsNone(means[B])
-        self.assertEqual(channel._store_basis(periods, "week", "25WK01", None)[0][A], 5)
-        self.assertEqual(channel._store_basis(periods, "week", "25WK01", date(2025, 1, 1))[0][A], 7 / 3)
-        self.assertEqual(channel._store_basis(periods, "day", "2024-02-29", None)[0][A], 0)
+        self.assertEqual(channel._store_basis(periods, "week", "25WK01", None)[A], 5)
+        self.assertEqual(channel._store_basis(periods, "week", "25WK01", date(2025, 1, 1))[A], 7 / 3)
+        self.assertEqual(channel._store_basis(periods, "day", "2024-02-29", None)[A], 0)
 
     def test_legacy_seed_is_only_written_once_outside_runtime(self):
         with TemporaryDirectory() as directory:
@@ -283,7 +380,7 @@ class ChannelAnalysisTests(unittest.TestCase):
             row = self.row(self.build(self.store(book)))
         self.assertEqual(row["active_rate"], 3 / 20)
 
-    def test_inconsistent_store_logs_group_channels_across_day_week_month_without_changing_values(self):
+    def test_only_daily_store_counts_generate_warnings_and_closed_months_require_all_days(self):
         periods_by_grain = {
             "day": ("天", ["2026-01-01", "2026-01-02"]),
             "week": ("周", ["26WK01", "26WK02"]),
@@ -305,29 +402,29 @@ class ChannelAnalysisTests(unittest.TestCase):
         self.assertEqual(len(logs.records), 2)
         by_channel = {name: next(record.getMessage() for record in logs.records
                                  if f"渠道={name}" in record.getMessage()) for name in (A, B)}
-        self.assertIn("共6项", by_channel[A])
-        self.assertIn("共3项", by_channel[B])
+        self.assertIn("共2项", by_channel[A])
+        self.assertIn("共1项", by_channel[B])
         for message in by_channel.values():
             self.assertIn(f"主体={MODEL}", message)
             self.assertIn("大定选配比例分析_0.xlsx", message)
             self.assertIn("相关出单比例留空", message)
-            for suffix, _ in periods_by_grain.values():
-                self.assertIn(MODEL + "by" + suffix, message)
+            self.assertIn(MODEL + "by天", message)
+            self.assertNotIn(MODEL + "by周", message)
+            self.assertNotIn(MODEL + "by月", message)
         self.assertIn("日=2026-01-01～2026-01-02", by_channel[A])
-        self.assertIn("周=26WK01～26WK02", by_channel[A])
-        self.assertIn("月=26-01、26-02", by_channel[A])
         for grain, (_, periods) in periods_by_grain.items():
             for index, period in enumerate(periods):
                 bad = self.row(dashboard, grain=grain, period=period)
-                self.assertEqual([bad[key] for key in ("count", "share", "active_count", "store_count")],
-                                 [[40, .123, 21, 20], [60, .234, 22, 20]][index])
+                self.assertEqual([bad[key] for key in ("count", "share", "store_count")],
+                                 [[40, .123, 20], [60, .234, 20]][index])
+                self.assertEqual(bad["active_count"], 21 + index if grain == "day" else None)
                 self.assertIsNone(bad["active_rate"])
                 self.assertEqual(bad["productivity"], [2, 3][index])
                 other = self.row(dashboard, grain=grain, period=period, index=1)
-                self.assertEqual(other["active_rate"], 1 if index == 0 else None)
+                self.assertEqual(other["active_rate"], 1 if grain == "day" and index == 0 else None)
                 page = dashboard.views[grain]["pages"][period]
                 self.assertEqual([item["value"] for item in page["kpis"][:2]],
-                                 [[50, 31], [80, 33]][index])
+                                 [[50, 31], [80, 33]][index] if grain == "day" else [[50, None], [80, None]][index])
                 self.assertIsNone(page["kpis"][2]["value"])
                 self.assertEqual(page["kpis"][3]["value"], [50 / 30, 80 / 30][index])
 
@@ -344,9 +441,9 @@ class ChannelAnalysisTests(unittest.TestCase):
             self.build(self.store(book))
         self.assertEqual(len(logs.records), 1)
         message = logs.records[0].getMessage()
-        self.assertIn("共8项", message)
+        self.assertIn("共5项", message)
         self.assertIn("日=2026-01-01～2026-01-02、2026-01-04、2026-01-06～2026-01-07", message)
-        self.assertIn("周=25WK52～26WK01、26WK03", message)
+        self.assertNotIn("周=", message)
         self.assertNotIn("2026-01-01～2026-01-07", message)
         self.assertNotIn("25WK52～26WK03", message)
         examples = message.split("示例=", 1)[1].split("| 处理=", 1)[0]

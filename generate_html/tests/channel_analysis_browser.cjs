@@ -14,12 +14,13 @@ const configuredStores={
 };
 const expected=JSON.parse(execFileSync(require('./shared_python.cjs')(process.env.PYTHON_EXE),['-B','-c',String.raw`
 import json,math,re,sys
-from datetime import date,datetime
-from pathlib import Path
+from calendar import monthrange
+from datetime import date,datetime,timedelta
+from core.data_paths import orders_input_directory
 from openpyxl import load_workbook
 
 configured=json.loads(sys.argv[1])
-w=load_workbook(Path('..','..','output_file','鸿蒙智行大定选配比例分析.xlsx'),read_only=True,data_only=True)
+w=load_workbook(orders_input_directory()/'鸿蒙智行大定选配比例分析.xlsx',data_only=True)
 brands=['问界','智界','享界','尊界','尚界']
 group_config={}
 for brand in brands:
@@ -52,8 +53,33 @@ def number(cell,rate=False):
 def complete_sum(values):
  return sum(values) if values and all(value is not None for value in values) else None
 
+def daily_metrics(days,output):
+ if not days or any(row is None for row in days):return
+ orders=complete_sum([r['count'] for r in days])
+ if orders is not None and output['store_count']:
+  output['productivity']=orders/output['store_count']
+ active=complete_sum([r['active_count'] for r in days])
+ if active is None:return
+ output['active_count']=active/len(days)
+ stores=complete_sum([r['store_count'] for r in days])
+ if stores and output['store_count'] and all(r['active_rate'] is not None or r['store_count']==r['active_count']==0 for r in days):
+  output.update(active_rate=active/stores,active_store_days=active,store_days=stores)
+
+def covered_days(p,grain,cutoff):
+ if grain=='week':
+  year,week=map(int,p.split('WK'))
+  start=date.fromisocalendar(2000+year,week,1)
+  end=start+timedelta(days=6)
+ else:
+  year,month=map(int,p.split('-')[:2])
+  start=date(year if year>99 else year+2000,month,1)
+  end=start.replace(day=monthrange(start.year,month)[1])
+ return [(start+timedelta(days=i)).isoformat() for i in range((min(end,cutoff)-start).days+1)]
+
 result=[]
+cutoff=max(c.value.date() for c in next(w['鸿蒙智行by天'].iter_rows()) if isinstance(c.value,datetime))
 for name in names:
+ daily={}
  brand=next((brand for brand in brands if name.startswith(brand)),None)
  config=group_config if name=='鸿蒙智行' else configured.get(brand,{})
  for grain,suffix in [('day','天'),('week','周'),('month','月')]:
@@ -79,17 +105,27 @@ for name in names:
    for channel in channels:
     raw=values[p].get(channel,{})
     count,share,active=(raw.get(key) for key in ('count','share','active_count'))
+    if grain!='day':active=None
     total=config.get(channel)
     rows[channel]={'count':count,'share':share,'active_count':active,'store_count':total,
       'active_rate':active/total if total and active is not None and active<=total else None,
       'productivity':count/total if total and count is not None else None}
+   stamps=[] if grain=='day' else covered_days(p,grain,cutoff)
+   if stamps and all(d in daily for d in stamps):
+    for channel,row in rows.items():
+     daily_metrics([daily[d][0].get(channel) for d in stamps],row)
    count=complete_sum([r['count'] for r in rows.values()])
-   active=complete_sum([r['active_count'] for r in rows.values()])
-   # Group denominators sum the five brands, including shared stores in each brand.
-   coverage_known=bool(config) and all(r['store_count'] is not None or (r['count']==0 and r['active_count']==0) for r in rows.values())
+   active=complete_sum([r['active_count'] for r in rows.values()]) if grain=='day' else None
+   # A category without configured stores must not have sales or contributing stores.
+   absent=(0,) if grain=='day' else (0,None)
+   coverage_known=bool(config) and all(r['store_count'] is not None or (r['count']==0 and r['active_count'] in absent) for r in rows.values())
    total=sum(config.values()) if coverage_known else None
    valid_active=all(r['active_count'] is None or r['store_count'] is None or r['active_count']<=r['store_count'] for r in rows.values())
-   totals={'count':count,'active_count':active,'active_rate':active/total if total and active is not None and valid_active else None,'productivity':count/total if total and count is not None else None}
+   totals={'count':count,'store_count':total,'active_count':active,'active_rate':active/total if total and active is not None and valid_active else None,'productivity':count/total if total and count is not None else None}
+   if grain=='day':
+    daily[p]=(rows,totals)
+   elif stamps and all(d in daily and daily[d][0].keys()==rows.keys() for d in stamps):
+    daily_metrics([daily[d][1] for d in stamps],totals)
    history.append({'period':p,'rows':rows,'totals':totals})
   result.append({'subject':name,'brand':brand,'grain':grain,'period':periods[-1],'periods':periods,'channels':channels,'history':history})
 print(json.dumps(result,ensure_ascii=False,allow_nan=False))
@@ -197,7 +233,11 @@ const keyFor=(channel,period)=>JSON.stringify([channel,period]);
    }else equal(label+'/'+panelName+' chart periods',chart.overlays.map(point=>point.period),sample.periods);
    if(panelName==='stores'&&!emptyChart)for(let i=0;i<chart.overlays.length;i++)for(const channel of sample.channels){
     const row=sample.history[i].rows[channel];
-    check(label+'/'+channel+'/'+sample.periods[i]+' source active count in chart description',chart.overlays[i].description.includes(channel+' 出单率 '+formatted(row.active_rate,'percent')+'，'+formatted(row.active_count)+' / '+formatted(row.store_count)+' 家'));
+    const daily=sample.grain==='day';
+    const volume=daily?'，'+formatted(row.active_count)+' / '+formatted(row.store_count)+' 家':
+      known(row.active_rate)?'，'+formatted(row.active_store_days)+' / '+formatted(row.store_days)+' 店次':'';
+    const detail=channel+(daily?' 出单率 ':' 日均出单率 ')+formatted(row.active_rate,'percent')+volume;
+    check(label+'/'+channel+'/'+sample.periods[i]+' active counts in chart description',chart.overlays[i].description.includes(detail));
    }
   }
  }
@@ -211,11 +251,22 @@ const keyFor=(channel,period)=>JSON.stringify([channel,period]);
    const nav=await page.locator('#moduleNav button').evaluateAll(nodes=>nodes.map(node=>node.dataset.module));
    equal(sample.subject+' navigation follows overview',nav.indexOf('channel_analysis'),nav.indexOf('overview')+1);
    equal(sample.subject+'/'+sample.grain+' selected period',await page.locator('#periodSelect').inputValue(),sample.period);
+   const kpis=await page.locator('.kpi>span').allTextContents();
+   equal(sample.subject+'/'+sample.grain+' store metrics',kpis.slice(1,3),sample.grain==='day'?['出单门店数','出单率']:['日均出单门店数','日均出单率']);
    verify(sample,await snapshot());
   }
 
   const sample=expected.find(item=>item.subject==='问界'&&item.grain==='week');
   await page.goto(urlFor(sample));await page.waitForSelector('[data-channel-table="productivity"]');
+  const weeklyStores=page.locator('[data-channel-metric="stores"]');
+  for(const width of [1440,390]){
+   await page.setViewportSize({width,height:990});
+   await settleResize();
+   await waitForTail('weekly stores '+width);
+   check('weekly stores layout '+width,await weeklyStores.evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1&&document.documentElement.scrollWidth<=innerWidth+1));
+   await weeklyStores.screenshot({path:path.join(artifacts,'weekly-stores-'+width+'.png')});
+  }
+  await page.setViewportSize({width:1440,height:1050});
   const earlierIndex=Math.min(1,sample.periods.length-2),earlier=sample.periods[Math.max(0,earlierIndex)];
   await page.locator('#periodSelect').selectOption(earlier);
   await page.waitForFunction(period=>document.querySelector('.channel-panel-intro')?.textContent.includes('截至 '+period),earlier);
