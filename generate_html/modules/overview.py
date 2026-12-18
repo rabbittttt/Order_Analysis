@@ -70,16 +70,20 @@ def _daily_comparison_source(found, metrics, series):
     return max(ends, default=None)
 
 
-def _rolling_days(period, grain, cutoff, today):
+_ROLLING_LENGTHS = {"day": 1, "week": 7, "month": 30}
+
+
+def _rolling_days(period, grain, cutoff, today, *, allow_lag=False):
+    """Two adjacent windows, ending on the last closed day of the selected period."""
     start = _calendar_start(period, grain)
     if not cutoff or not start or start > today:
         return (), ()
     # 周一或月初也可以用截至昨天的两个完整窗口。
     yesterday = today - timedelta(days=1)
-    if cutoff < min(start, yesterday):
+    if not allow_lag and cutoff < min(start, yesterday):
         return (), ()
-    length = 7 if grain == "week" else 30
-    period_days = 7 if grain == "week" else monthrange(start.year, start.month)[1]
+    length = _ROLLING_LENGTHS[grain]
+    period_days = monthrange(start.year, start.month)[1] if grain == "month" else length
     end = min(cutoff, yesterday, start + timedelta(days=period_days - 1))
     days = tuple((end - timedelta(days=i)).isoformat() for i in reversed(range(2 * length)))
     return days[length:], days[:length]
@@ -608,108 +612,45 @@ _BRIEF_SHEETS = {"留存大定": "大定选配比例", "大定": "大定选配�
                  "交车锁单": "锁单选配比例", "已交付": "锁单选配比例"}
 
 
-def _brief_windows(period, grain, cutoff, today):
-    """Return inclusive current and comparison dates for this grain only."""
-    start = _calendar_start(period, grain)
-    if not cutoff or not start or start > today:
-        return {}
-    yesterday = today - timedelta(days=1)
-    last_closed = min(cutoff, yesterday)
-    if grain == "month":
-        if last_closed < start:
-            return {}
-        month_end = start.replace(day=monthrange(start.year, start.month)[1])
-        end = min(month_end, last_closed)
-        previous_end = start - timedelta(days=1)
-        previous_start = previous_end.replace(day=1)
-        if end == month_end:
-            return {"month": (start, end, previous_start, previous_end)}
-        through = previous_end.replace(day=min(end.day, previous_end.day))
-        return {"mtd": (start, end, previous_start, through)}
-
-    def vs_last_week(first, last):
-        return first, last, first - timedelta(days=7), last - timedelta(days=7)
-
-    if grain == "day":
-        # Preserve the latest closed day when an export includes today.
-        day = min(start, yesterday)
-        return {"day": vs_last_week(day, day)} if day <= last_closed else {}
-    end = min(start + timedelta(days=6), last_closed)
-    if grain != "week" or end < min(start, yesterday):
-        return {}
-    sunday = end - timedelta(days=(end.weekday() + 1) % 7)
-    windows = {}
-    if start <= end < start + timedelta(days=6):
-        windows["wtd"] = vs_last_week(start, end)
-    windows["week"] = vs_last_week(sunday - timedelta(days=6), sunday)
-    return windows
-
-
-def _brief_count(series, metric, days):
-    # Only a missing column *within* a confirmed sparse export can be zero.
-    values = _brief_values(series, metric, days)
-    return sum(values) if values is not None else None
-
-
-def _brief_values(series, metric, days):
-    values = [_ranking_value(series, metric, day) for day in days]
-    if not all(isinstance(v, (float, int)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
-               for v in values):
+def _brief_pace(days, values, previous):
+    if values is None or len(days) == 1:
         return None
-    return values
-
-
-def _brief_pace(grain, daily, metric, days, values, previous):
-    """Use a daily baseline, aligned weekdays or comparable monthly means."""
-    if values is None:
-        return None
-    if grain == "day":
-        end = date.fromisoformat(days[0])
-        preceding = [(end - timedelta(days=i)).isoformat() for i in range(7, 0, -1)]
-        total = _brief_count(daily, metric, preceding)
-        return {"prior_mean": total / 7, "start": preceding[0], "end": preceding[-1]} if total is not None else None
     peak = max(values)
     result = {"mean": sum(values) / len(values), "days": len(values)}
-    if len(values) > 1 and values.count(peak) == 1:
+    if values.count(peak) == 1:
         result.update(peak=peak, peak_date=days[values.index(peak)])
     if previous is not None:
-        if grain == "month":
-            result["previous_mean"] = sum(previous) / len(previous)
-        else:
-            result["higher_days"] = sum(a > b for a, b in zip(values, previous))
+        result["previous_mean"] = sum(previous) / len(previous)
     return result
 
 
-def _brief_report(grain, window, series, models, children, sources, *, month_period=None):
-    def dates(start, end):
-        return tuple((start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1))
-
-    start, end, base_start, base_end = window
-    if month_period:
-        # One value per calendar month. Never compare a partial export to a full month.
-        days = (start.isoformat(),)
-        base = (base_start.isoformat(),) if end.day == monthrange(start.year, start.month)[1] else ()
-    else:
-        days, base = dates(start, end), dates(base_start, base_end)
+def _brief_report(window, series, models, children, sources, *, month_period=None):
+    days, base = window
+    # A matching 30-day calendar month can supply its own total only. The
+    # preceding 30 days never coincide with its adjacent calendar month.
+    current_keys, previous_keys = ((days[0],), ()) if month_period else window
 
     def samples(data, metric, keys):
-        # Other sheets in the same workbook may retain years while this sheet
-        # only retains the latest 14 or 90 days. Those missing months aren't zero.
-        if not keys or (grain == "month" and not all(key in data.get(metric, {}) for key in keys)):
+        # A different subject's longer history cannot establish missing days.
+        if not keys or not all(key in data.get(metric, {}) for key in keys):
             return None
-        return _brief_values(data, metric, keys)
+        values = [_ranking_value(data, metric, key) for key in keys]
+        if not all(isinstance(v, (float, int)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
+                   for v in values):
+            return None
+        return values
 
     def pair(data, metric):
         return {key: sum(values) if (values := samples(data, metric, keys)) is not None else None
-                for key, keys in (("current", days), ("previous", base))}
+                for key, keys in (("current", current_keys), ("previous", previous_keys))}
 
     totals = []
     for metric, related in _BRIEF_METRICS.items():
-        values = samples(series, metric, days)
-        previous = samples(series, metric, base)
+        values = samples(series, metric, current_keys)
+        previous = samples(series, metric, previous_keys)
         total = {"metric": metric, "current": sum(values) if values is not None else None,
                  "previous": sum(previous) if previous is not None else None, "sources": sources["subject"][metric],
-                 "pace": None if month_period else _brief_pace(grain, series, metric, days, values, previous)}
+                 "pace": None if month_period else _brief_pace(current_keys, values, previous)}
         counts = pair(series, related)
         if counts["current"] is not None:
             total["related"] = {"metric": related, **counts, "sources": sources["subject"][related]}
@@ -752,9 +693,8 @@ def _brief_report(grain, window, series, models, children, sources, *, month_per
                         shares.append({**row, "current_base": current, "previous_base": previous,
                                        "delta": delta * 100, "sources": sources["children"]})
                 shares.sort(key=lambda item: -abs(item["delta"]))
-    report = {"start": start.isoformat(), "end": end.isoformat(),
-              "base_start": base_start.isoformat() if base else None,
-              "base_end": base_end.isoformat() if base else None,
+    report = {"window_days": len(days), "start": days[0], "end": days[-1],
+              "base_start": base[0], "base_end": base[-1],
               "totals": totals, "shares": shares[:2]}
     if month_period:
         report["month_period"] = month_period
@@ -797,47 +737,38 @@ def _brief_inputs(store, subject, grain, series, rolling_models):
     return series, models, child_series, sources
 
 
-def _available_metrics(report, side):
-    return {row["metric"] for row in report["totals"] if row[side] is not None} if report else set()
-
-
 def _overview_briefings(store, subject, daily, cutoff, today, grains, rolling_models):
-    """Prefer full daily windows. Keep both sides of a comparison on the same source."""
-    daily_inputs = _brief_inputs(store, subject, "day", daily, rolling_models) if cutoff else None
+    # File coverage spans all subjects. Limit this summary to the last date
+    # column actually present for both of the selected subject's metrics.
+    if not cutoff:
+        return {}
+    for metric in _BRIEF_METRICS:
+        last = max((day for label in daily.get(metric, {}) if (day := _calendar_start(label, "day"))), default=None)
+        if not last:
+            return {}
+        cutoff = min(cutoff, last)
+    daily_inputs = _brief_inputs(store, subject, "day", daily, rolling_models)
     monthly_inputs = None
     result = {}
     for grain, data in grains.items():
         cache = {}
-        periods = data["brief_periods"] if grain == "month" else data["metrics_by_period"]
-        # Without daily evidence the final month may still be in progress.
-        limit = cutoff
-        if grain == "month":
-            labels = {day: p for p in periods if (day := _calendar_start(p, grain)) and day < today}
-            if not limit:
-                limit = max(labels, default=None)
-        for period in periods:
-            reports = {}
-            for key, window in _brief_windows(period, grain, limit, today).items():
-                if window not in cache:
-                    cache[window] = _brief_report(grain, window, *daily_inputs) if daily_inputs else None
-                report = cache[window]
-                if grain == "month":
-                    current = _available_metrics(report, "current")
-                    previous = _available_metrics(report, "previous")
-                    if len(current) < len(_BRIEF_METRICS) or (key == "month" and len(previous) < len(current)):
-                        if monthly_inputs is None:
-                            monthly_inputs = _brief_inputs(store, subject, "month", {}, {})
-                        monthly = _brief_report(grain, window, *monthly_inputs, month_period=period)
-                        # Never discard a known current quantity to gain a comparison.
-                        available = _available_metrics(monthly, "current")
-                        if available > current or (available == current and
-                                                   _available_metrics(monthly, "previous") > previous):
-                            report = monthly
-                            if report["base_start"]:
-                                report["base_period"] = labels.get(window[2])
-                if report and any(total["current"] is not None for total in report["totals"]):
-                    reports[key] = report
-            result[grain, period] = reports
+        for period in data["brief_periods"]:
+            window = _rolling_days(period, grain, cutoff, today, allow_lag=True)
+            days, _ = window
+            if not days:
+                continue
+            if window not in cache:
+                cache[window] = _brief_report(window, *daily_inputs)
+            report = cache[window]
+            if not any(row["current"] is not None for row in report["totals"]) and grain == "month":
+                # Never present a partial or a 28/29/31-day month as 30 days.
+                start = _calendar_start(period, grain)
+                if days[0] == start.isoformat() and monthrange(start.year, start.month)[1] == len(days):
+                    if monthly_inputs is None:
+                        monthly_inputs = _brief_inputs(store, subject, "month", {}, {})
+                    report = _brief_report(window, *monthly_inputs, month_period=period)
+            if any(row["current"] is not None for row in report["totals"]):
+                result[grain, period] = {grain: report}
     return result
 
 
@@ -943,7 +874,7 @@ class OverviewModule:
         for grain, gd in grains_data.items():
             if grain == "day":
                 continue
-            length = 7 if grain == "week" else 30
+            length = _ROLLING_LENGTHS[grain]
             windows = {p: _rolling_days(p, grain, cutoff, today) for p in gd["periods"]}
             gd["windows"] = windows
             gd["comparisons"] = {p: {m: _rolling_comparison(daily_series, m, windows[p], length)

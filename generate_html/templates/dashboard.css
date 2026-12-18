@@ -3234,10 +3234,8 @@ button {
 .brief-tools {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .brief-tools>span {display:flex;gap:2px 12px;flex-wrap:wrap;color:var(--muted);font-size:var(--font-caption)}
 .brief-tools>span span {white-space:nowrap}
-.brief-modes {margin-left:auto;display:flex;align-items:center;gap:3px;background:#f2f5f9;border-radius:10px;padding:3px}
-.brief-modes button {padding:6px 12px;border:0;background:transparent;border-radius:8px;color:var(--muted);font:inherit;font-size:var(--font-caption);font-weight:600;cursor:pointer}
-.brief-modes button[aria-pressed=true] {background:var(--card);color:var(--primary);box-shadow:0 1px 3px #15224418}
-.brief-copy {color:var(--primary)}
+.brief-tools>span strong {color:var(--ink);font-weight:600}
+.brief-copy {margin-left:auto;color:var(--primary)}
 .brief-preview {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 32px;font-size:var(--font-body);line-height:1.65}
 .brief-preview p {margin:0;min-width:0}
 .brief-column {color:var(--muted);min-width:0}
@@ -3276,11 +3274,10 @@ button {
 .brief-target tr.brief-base>* {background:#edf0f6}
 .brief-target[data-section-kind="history_table"] .table-wrap {max-height:380px;overflow:auto}
 @container (max-width:760px) {
-  .brief-tools {gap:8px}
-  .brief-tools>span {order:3;flex-basis:100%}
-  .brief-modes {margin-left:0}
-  .brief-modes button {padding:8px}
-  .brief-copy {margin-left:auto}
+  .brief-tools {gap:8px;flex-wrap:nowrap;align-items:flex-start}
+  .brief-tools>span {min-width:0}
+  .brief-tools>span span {white-space:normal}
+  .brief-copy {flex-shrink:0}
   .brief-preview {grid-template-columns:1fr}
   .brief-column+.brief-column {padding-top:10px;border-top:1px solid var(--line)}
   .brief-preview p+p {margin-top:3px}
@@ -3320,5 +3317,5 @@ html.workbench-brief,.workbench-brief body,.workbench-brief .app-shell,
   .workbench-brief .topbar .filters label:first-child {grid-column:1/-1}
   .workbench-brief .topbar .filters select,.workbench-brief .topbar .segments {height:44px}
   .workbench-brief .brief-tools>span {flex-basis:100%}
-  .workbench-brief .brief-modes button,.workbench-brief .brief-copy {min-height:44px}
+  .workbench-brief .brief-copy {min-height:44px}
 }
