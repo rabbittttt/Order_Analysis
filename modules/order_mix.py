@@ -226,8 +226,7 @@ class MixModule:
                     sections.insert(0, battery)
                 pages[period] = {
                     "kpis": [
-                        kpi("选配维度", dimension_count, "个", "外观 / 内饰 / 版本等", "blue"),
-                        kpi("活跃选配项", option_count, "项", "当前周期有数据", "green"),
+                        kpi("活跃选配项", option_count, "项", f"覆盖 {dimension_count} 个选配维度", "green"),
                         kpi("领先配置占比", leading_share * 100, "%", "跨维度最高", "orange"),
                         kpi("高集中维度", focused_dimensions, "个", "TOP1占比≥50%", "purple"),
                         kpi("最大结构变化", max_change * 100, "个百分点", "较上周期", "coral"),

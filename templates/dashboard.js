@@ -974,7 +974,7 @@
       });
       return;
     }
-    $("#page").innerHTML=`${renderKpis(page.kpis)}<div class="sections">${renderSections(page.sections,board.views[state.grain])}</div>`;
+    $("#page").innerHTML=`${renderKpis(page.kpis,moduleId)}<div class="sections">${renderSections(page.sections,board.views[state.grain])}</div>`;
     bindRhythmCharts();
     bindChannelPanels();
     bindSkuHeatmaps();
@@ -1011,8 +1011,18 @@
     if(/流失|退订/.test(text))return "M4 7l6 6 4-4 6 6M15 15h5v-5";
     return "M4 20h16M7 16v-4m5 4V8m5 8V4";
   }
-  function renderKpis(items){
-    const list=items||[],hasCompare=list.some(item=>item?.comparison?.days||item?.comparison?.status==="available");
+  function isMixModule(moduleId){
+    return ['small_order_mix','order_mix','lock_mix'].includes(moduleId);
+  }
+  function renderKpis(items,moduleId){
+    let list=items||[];
+    // Existing batches still store the dimension count as a separate KPI.
+    if(isMixModule(moduleId)&&list.length===5){
+      const dimensions=list.find(item=>item.label==='选配维度');
+      if(dimensions)list=list.filter(item=>item!==dimensions).map(item=>
+        item.label==='活跃选配项'?{...item,note:`覆盖 ${dimensions.value} 个选配维度`}:item);
+    }
+    const hasCompare=list.some(item=>item?.comparison?.days||item?.comparison?.status==="available");
     return `<div class="kpis ${list.length===5?"five":""}${hasCompare?"":" compact-kpi"}">${list.map(item=>`<article class="kpi"><span>${esc(item.label)}</span>${outlineIcon(kpiIconPath(item.label),"kpi-icon")}<strong>${item.value==null?"—":fmt(item.value)}</strong><em>${esc(item.unit)}</em><small class="kpi-note">${esc(item.note)}</small>${hasCompare?renderKpiComparison(item):""}</article>`).join("")}</div>`;
   }
   function renderKpiComparison(item){
@@ -1061,7 +1071,7 @@
         const overview=trends.length?renderSection({...item,meta:'选配数量与占比趋势',data:trends},index):'';
         return overview+renderSection({kind:'mix_comparison',title:'阶段对照',meta:moduleLabels[state.module]+' · 历史重算'},index);
       }
-      const mixTrend=['order_mix','lock_mix','small_order_mix'].includes(state.module)&&['mix_trend','mix_combo_trend'].includes(item.kind);
+      const mixTrend=isMixModule(state.module)&&['mix_trend','mix_combo_trend'].includes(item.kind);
       if(mixTrend&&['内饰颜色 · 数量与占比','内饰颜色数量趋势','内饰颜色占比趋势'].includes(item.title))return '';
       if(mixTrend&&panorama&&item.title==='电池包度数占比趋势')return '';
       if(trendIndex>=0&&index===rankingIndex)return '';

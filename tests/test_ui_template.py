@@ -922,6 +922,17 @@ assert(noCompareHtml.includes('compact-kpi'));
 assert(!noCompareHtml.includes('暂无可比数据'));
 assert(noCompareHtml.includes('M4 7h16v10H4z'));
 
+const legacyMix = ['选配维度','活跃选配项','领先配置占比','高集中维度','最大结构变化']
+  .map((label,i)=>({label,value:[8,39,60,3,10][i]}));
+for (const moduleId of ['small_order_mix','order_mix','lock_mix']) {
+  const html = api.renderKpis(legacyMix, moduleId);
+  assert.equal((html.match(/<article class="kpi">/g)||[]).length,4);
+  assert(html.includes('覆盖 8 个选配维度'));
+  assert(!html.includes('<span>选配维度</span>'));
+}
+assert(api.renderKpis(legacyMix, 'sku').includes('<span>选配维度</span>'));
+assert.equal(legacyMix[1].note, undefined);
+
 const withCompareHtml = api.renderKpis([
   { label: '大定', value: 428, unit: '单', note: '26WK34', comparison: { status: 'available', direction: 'up', rate: 0.05, previous: 400 } },
   { label: '已交付', value: 400, unit: '单', note: '26WK34' }

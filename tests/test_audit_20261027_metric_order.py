@@ -80,6 +80,22 @@ class MetricBlockOrderTests(unittest.TestCase):
         self.assertEqual(structures['kind'], 'structure_cards')
         self.assertIn('内饰', [group['name'] for group in structures['data']])
 
+    def test_mix_kpis_include_dimension_count_in_active_options(self):
+        book, _ = self.sheet([['版本', '占比', 'A', .3, .4], [None, None, 'B', .7, .6],
+                              ['内饰', '占比', '黑色', .5, .5]])
+        subject = Subject(id='test', name='问界 M9 2026款', type='generation', parent='问界')
+        for kind in ('small', 'order', 'lock'):
+            with self.subTest(kind=kind):
+                module = MixModule(kind)
+                store = WorkbookStore(Path('.'))
+                store.items = [WorkbookItem(Path(f'鸿蒙智行{module.keyword}分析.xlsx'), book)]
+                cards = module.build(store, subject).views['week']['pages']['26WK43']['kpis']
+                self.assertEqual([card['label'] for card in cards],
+                                 ['活跃选配项', '领先配置占比', '高集中维度', '最大结构变化'])
+                self.assertEqual(cards[0]['note'], '覆盖 2 个选配维度')
+                self.assertEqual([card['value'] for card in cards[:3]], [3, 60, 2])
+                self.assertAlmostEqual(cards[3]['value'], 10)
+
     def test_order_mix_page_keeps_count_in_ranking(self):
         book, _ = self.sheet([['版本', '数量', 'A', 30, 40], [None, '占比', 'A', .3, .4]])
         store = WorkbookStore(Path('.'))
