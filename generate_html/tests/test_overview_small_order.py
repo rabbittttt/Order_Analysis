@@ -44,24 +44,25 @@ class SmallOrderTrendTests(TestCase):
     def build(self):
         return OverviewModule().build(self.store, Subject("m6", MODEL, "generation", "问界"))
 
-    def test_detail_wins_even_at_zero_or_blank_and_other_grains_fall_back(self):
+    def test_retained_detail_and_chart_do_not_create_overview(self):
         days = ["2026-12-01", "2026-12-02", "2026-12-03"]
-        sheet = detail(self.small, MODEL, "天", days, {"小订": [90, 91, 92], "净小订": [12, 0, None]})
-        sheet.append(["版本", "占比", "Max", .75, 0, 0])
-        chart(self.small, "问界净小订by天图表", MODEL, "净小订", days, [33, 34, 35])
+        detail(self.small, MODEL, "天", days, {"小订": [90, 91, 92], "净小订": [12, 0, None]})
+        chart(self.small, "问界by天图表", MODEL, "小订", days, [33, 34, 35])
         chart(self.small, "问界净小订by周图表", MODEL, "周净小订", ["26WK49"], [28])
-        chart(self.small, "问界by月图表", "问界 M7 2026款", "留存小订", ["26-12"], [250])
+        detail(self.small, MODEL, "月", ["26-12"], {"留存小订": [0]})
+        self.assertIsNone(self.build())
+
+    def test_retained_orders_leave_other_panels_and_sources_unchanged(self):
+        weeks = ["26WK48", "26WK49"]
+        detail(self.book("大定"), MODEL, "周", weeks, {"大定": [50, 60], "留存大定": [40, 55]})
+        detail(self.book("锁单"), MODEL, "周", weeks, {"交车锁单": [30, 33], "已交付": [20, 21]})
+        detail(self.small, MODEL, "周", weeks, {"留存小订": [12, 20], "小订": [24, 38]})
         board = self.build()
-        self.assertEqual(set(board.views), {"day", "week"})
-        day = board.views["day"]["pages"][days[0]]["sections"][0]
-        self.assertEqual(day["data"]["totals"], [12, 0, 0])
-        self.assertEqual(day["data"]["series"], [{"name": "Max", "values": [.75, 0, 0]}])
-        self.assertEqual(day["source"]["sheet"], sheet.title)
-        week = board.views["week"]["pages"]["26WK49"]["sections"][0]
-        self.assertTrue(week["title"].endswith("留存小订趋势"))
-        self.assertEqual(week["source"]["sheet"], "问界净小订by周图表")
-        self.assertEqual(week["data"]["totals"], [28])
-        self.assertEqual([s.sheet for s in board.sources], [sheet.title, "问界净小订by周图表"])
+        self.assertEqual(set(board.views), {"week"})
+        self.assertFalse(any("小订" in source.file for source in board.sources))
+        for page in board.views["week"]["pages"].values():
+            self.assertEqual([s["title"] for s in page["sections"] if s["kind"] == "stacked_trend"],
+                             [MODEL + "周度留存大定趋势", MODEL + "周度交车锁单趋势"])
 
     def test_missing_metric_is_not_a_missing_sheet(self):
         detail(self.small, MODEL, "周", ["26WK49"], {"其他指标": [20]})
@@ -78,10 +79,8 @@ class SmallOrderTrendTests(TestCase):
         day = board.views["day"]["pages"]["2026-12-01"]["sections"][0]
         self.assertEqual(day["title"], MODEL + "日度小订趋势")
         self.assertEqual(day["data"]["totals"], [99])
-        month = board.views["month"]["pages"]["26-12"]["sections"][0]
-        self.assertTrue(month["title"].endswith("留存小订趋势"))
-        self.assertEqual(month["data"]["periods"], ["26-11", "26-12"])
-        self.assertEqual(month["data"]["totals"], [22, 44])
+        self.assertNotIn("month", board.views)
+        self.assertEqual([source.sheet for source in board.sources], [MODEL + "by天"])
 
     def test_chart_only_does_not_change_order_and_lock_metrics_or_periods(self):
         detail(self.book("大定"), MODEL, "周", ["26WK48"], {"大定": [50], "留存大定": [40]})

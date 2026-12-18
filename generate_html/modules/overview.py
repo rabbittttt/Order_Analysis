@@ -338,28 +338,23 @@ def _detail_trend(order_data, dimension, metrics):
 
 
 def _small_order_trend(store, subject, grain, dimension):
-    """Choose one sheet and one measure for the entire subject/grain trend."""
+    """Keep only the existing gross-only trend, never substitute it for retained orders."""
     detail = store.find_subject_sheet("小订选配比例", subject.name, grain)
     if detail:
         item, sheet = detail
         rows = parse_metric_sheet(sheet)
         available = {key for row in rows.values() for key in row["metrics"]}
-        if available.intersection(("留存小订", "净小订")):
-            metric, aliases = "留存小订", ("留存小订", "净小订")
-        elif "小订" in available:
-            metric, aliases = "小订", ("小订",)
-        else:
+        if "小订" not in available or available.intersection(("留存小订", "净小订")):
             return None
-        data = _detail_trend(rows, dimension, aliases)
+        data = _detail_trend(rows, dimension, ("小订",))
     else:
         chart = store.find_chart_data("小订选配比例", subject.name, grain)
-        if not chart:
+        if not chart or chart[2].get("metric") != "小订":
             return None
         item, sheet, data = chart
-        metric = data["metric"]
     if not data["periods"]:
         return None
-    source = SourceRef(item.path.name, sheet.title, metric + "趋势")
+    source = SourceRef(item.path.name, sheet.title, "小订趋势")
     return _continuous_trend(data, grain), source
 
 

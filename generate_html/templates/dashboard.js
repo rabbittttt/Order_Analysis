@@ -1053,6 +1053,8 @@
     const panorama=items.find(item=>item.kind==='structure_cards');
     const battery=panorama&&items.find(item=>item.kind==='mix_combo_trend'&&item.title.startsWith('电池包'));
     return items.map((item,index)=>{
+      // Older batches can still contain this panel. Keep original indexes for source links and annotations.
+      if(state.module==='overview'&&item.kind==='stacked_trend'&&/(?:留存|净)小订趋势$/.test(item.title))return '';
       if(item===battery)return '';
       if(item===panorama){
         const trends=structureTrends(view,state.period,battery?.data);
