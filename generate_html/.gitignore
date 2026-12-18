@@ -1,7 +1,0 @@
-__pycache__/
-.pytest_cache/
-*.pyc
-output/
-
-# Local update helper.
-update_script.bat

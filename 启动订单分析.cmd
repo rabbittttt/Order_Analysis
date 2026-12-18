@@ -40,7 +40,7 @@ if errorlevel 1 goto missing_dependencies
 "%orderPython%" -c "import openpyxl, fastapi, uvicorn; from pydantic import field_validator" >nul 2>nul
 if errorlevel 1 goto missing_dependencies
 echo 正在启动订单动态看板及自动同步...
-"%orderPython%" generate_html\server.py --open %*
+"%orderPython%" server.py --open %*
 set "launcherExitCode=%errorlevel%"
 if not "%launcherExitCode%"=="0" pause
 exit /b %launcherExitCode%
@@ -58,7 +58,7 @@ pause
 exit /b 1
 
 :missing_dependencies
-echo [ERROR] 所选 Python 需要 3.10 或更新版本，并安装 generate_html\requirements.txt 中的依赖。
-echo 请执行："%orderPython%" -m pip install -r generate_html\requirements.txt
+echo [ERROR] 所选 Python 需要 3.10 或更新版本，并安装 requirements.txt 中的依赖。
+echo 请执行："%orderPython%" -m pip install -r requirements.txt
 pause
 exit /b 1

@@ -5,9 +5,6 @@ permissions:
 jobs:
   fixture-tests:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: generate_html
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -37,4 +34,4 @@ jobs:
         shell: pwsh
         run: |
           $env:PLAYWRIGHT_MODULE = "$env:RUNNER_TEMP/tools/node_modules/playwright"
-          node generate_html/tests/ui_visual_regression.cjs --functional
+          node tests/ui_visual_regression.cjs --functional

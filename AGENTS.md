@@ -9,7 +9,7 @@
 
 ## 基础约束
 
-- 修改 `generate_html` 前先阅读 `generate_html/README_AI.md`。
+- 修改订单看板源码前先阅读项目根目录的 `README_AI.md`。
 - 保持 `core/`、`modules/`、`templates/` 三层结构，不新增无必要的架构层。
 - 不直接修改 `output_file/` 中的生成文件。
 - 工作区可能包含用户的未提交修改；保留所有与当前任务无关的变更。

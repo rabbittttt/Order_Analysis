@@ -39,7 +39,7 @@ echo Python: "%orderPython%"
 if errorlevel 1 goto missing_dependencies
 "%orderPython%" -c "import openpyxl" >nul 2>nul
 if errorlevel 1 goto missing_dependencies
-"%orderPython%" -X utf8 generate_html\static_launcher.py %*
+"%orderPython%" -X utf8 static_launcher.py %*
 set "launcherExitCode=%errorlevel%"
 if not "%launcherExitCode%"=="0" pause
 exit /b %launcherExitCode%
@@ -57,7 +57,7 @@ pause
 exit /b 1
 
 :missing_dependencies
-echo [ERROR] 所选 Python 需要 3.10 或更新版本，并安装 generate_html\requirements.txt 中的依赖。
-echo 请执行："%orderPython%" -m pip install -r generate_html\requirements.txt
+echo [ERROR] 所选 Python 需要 3.10 或更新版本，并安装 requirements.txt 中的依赖。
+echo 请执行："%orderPython%" -m pip install -r requirements.txt
 pause
 exit /b 1
