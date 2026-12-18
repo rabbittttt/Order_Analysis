@@ -917,8 +917,8 @@
       try {
         const board = await getDashboard(owner.id, "overview");
         // Open the source grain and selected period, never the latest page.
-        const sourceGrain = report.month_period ? "month" : "day";
-        const sourcePeriod = report.month_period || report.end;
+        const sourceGrain = report.source_period ? grain : "day";
+        const sourcePeriod = report.source_period || report.end;
         const page = board?.views?.[sourceGrain]?.pages?.[sourcePeriod];
         sectionIndex = page?.sections?.findIndex(section => {
           if (chart.kind === "history") return section.kind === "history_table";

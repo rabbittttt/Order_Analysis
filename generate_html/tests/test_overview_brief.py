@@ -6,6 +6,7 @@ import subprocess
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from openpyxl import Workbook
 
@@ -16,6 +17,7 @@ from modules.overview import OverviewModule, _rolling_days
 
 class OverviewBriefTests(unittest.TestCase):
     def setUp(self):
+        self.today = date(2026, 1, 8)
         self.store = WorkbookStore(Path("."))
         self.addCleanup(self.store.close)
         self.days = [date(2025, 12, 25) + timedelta(days=i) for i in range(14)]
@@ -39,7 +41,9 @@ class OverviewBriefTests(unittest.TestCase):
             week.append([metric, "数量", "数量", 700, 360])
 
     def reports(self, name="鸿蒙智行", kind="group", grain="week", period="26WK02"):
-        board = OverviewModule().build(self.store, Subject("subject", name, kind))
+        with patch("modules.overview.datetime") as clock:
+            clock.now.return_value.date.return_value = self.today
+            board = OverviewModule().build(self.store, Subject("subject", name, kind))
         board = self.store.resolve_dashboard_sources(board)
         return board.views[grain]["pages"][period]["briefs"]
 
@@ -166,7 +170,7 @@ process.stdout.write(text);
         self.assertIn("交车锁单 0 单，较前7天减少 70 单，下降 100%", text)
         self.assertNotIn("方面", text)
 
-    def test_cutoff_today_history_and_boundary_days(self):
+    def test_rolling_cutoff_today_and_boundary_days(self):
         today = date(2026, 12, 18)
         for grain, period, as_of, cutoff, end, length in (
             ("day", "2026-12-18", today, today, "2026-12-17", 1),
@@ -174,8 +178,6 @@ process.stdout.write(text);
             ("week", "26WK51", today, today, "2026-12-17", 7),
             ("week", "26WK50", today, today, "2026-12-13", 7),
             ("month", "26-12", today, today, "2026-12-17", 30),
-            ("month", "26-11", today, today, "2026-11-30", 30),
-            ("month", "24-02", today, today, "2024-02-29", 30),
             ("month", "26-12", date(2026, 12, 1), today, "2026-11-30", 30),
             ("week", "26WK51", date(2026, 12, 14), today, "2026-12-13", 7),
             ("week", "26WK51", today, date(2026, 12, 12), "2026-12-12", 7),
@@ -194,17 +196,20 @@ process.stdout.write(text);
                 sheet.append(["指标", "统计类型", "分类", *periods])
                 sheet.append([metric, "数量", "数量", *counts])
 
-    def test_month_uses_exactly_sixty_days_across_year_end(self):
+    def test_historical_january_uses_december_and_current_february_keeps_rolling(self):
+        self.today = date(2026, 2, 4)
         self.days = [date(2025, 12, 1) + timedelta(days=i) for i in range(65)]
         self.add("鸿蒙智行", [10] * 31 + [20] * 31 + [30] * 3, [40] * 65)
         self.add("问界 M6 2026款", [1] * 31 + [2] * 31 + [5] * 3, [5] * 65)
         self.add_months("鸿蒙智行", ["26-01", "26-02"], [9999] * 2, [9999] * 2)
         january = self.reports(grain="month", period="26-01")["month"]
-        self.assertEqual((january["start"], january["end"]), ("2026-01-02", "2026-01-31"))
-        self.assertEqual((january["base_start"], january["base_end"]), ("2025-12-03", "2026-01-01"))
+        self.assertEqual((january["start"], january["end"]), ("2026-01-01", "2026-01-31"))
+        self.assertEqual((january["base_start"], january["base_end"]), ("2025-12-01", "2025-12-31"))
         order = january["totals"][0]
-        self.assertEqual((order["current"], order["previous"]), (600, 310))
-        self.assertEqual(order["changes"][0]["delta"], 29)
+        self.assertEqual((order["current"], order["previous"]), (620, 310))
+        self.assertEqual(order["changes"][0]["delta"], 31)
+        self.assertTrue(january["calendar_period"])
+        self.assertNotIn("source_period", january)
         feb = self.reports(grain="month", period="26-02")
         self.assertEqual(list(feb), ["month"])
         report = feb["month"]
@@ -219,40 +224,88 @@ process.stdout.write(text);
         for word in ("上月", "同比", "同期", "基期", "本期", "9999"):
             self.assertNotIn(word, text)
 
-    def test_short_export_cannot_substitute_a_different_calendar_window(self):
+    def test_previous_calendar_month_includes_first_day_and_uses_real_month_lengths(self):
+        self.today = date(2026, 12, 18)
+        self.days = [date(2026, 10, 1) + timedelta(days=i) for i in range(61)]
+        self.add("鸿蒙智行", [10] * 31 + [20] * 30, [5] * 61)
+        self.add_months("鸿蒙智行", ["26-11"], [9999], None)
+        reports = self.reports(grain="month", period="26-11")
+        report = reports["month"]
+        self.assertEqual((report["start"], report["end"]), ("2026-11-01", "2026-11-30"))
+        self.assertEqual((report["base_start"], report["base_end"]), ("2026-10-01", "2026-10-31"))
+        order = report["totals"][0]
+        self.assertEqual((order["current"], order["previous"]), (600, 310))
+        self.assertEqual((order["pace"]["mean"], order["pace"]["previous_mean"]), (20, 10))
+        text = self.compose(reports, "month")
+        self.assertIn("较上月增加 290 单", text)
+        self.assertNotIn("近30天", text)
+        self.assertNotIn("基期", text)
+
+    def test_historical_week_runs_monday_through_sunday_across_iso_year(self):
+        self.today = date(2026, 1, 5)
+        self.days = [date(2025, 12, 22) + timedelta(days=i) for i in range(14)]
+        self.add("鸿蒙智行", [3] * 7 + [5] * 7, [2] * 14)
+        reports = self.reports(period="26WK01")
+        week = reports["week"]
+        self.assertTrue(week["calendar_period"])
+        self.assertEqual((week["start"], week["end"]), ("2025-12-29", "2026-01-04"))
+        self.assertEqual((week["base_start"], week["base_end"]), ("2025-12-22", "2025-12-28"))
+        self.assertEqual(week["totals"][0]["current"], 35)
+        self.assertIn("较上周增加 14 单", self.compose(reports))
+        current = self.reports()["week"]
+        self.assertFalse(current["calendar_period"])
+        self.assertEqual(current["end"], week["end"])
+        self.assertIn("近7天", self.compose({"week": current}))
+
+    def test_short_daily_export_uses_only_matching_closed_period_sheets(self):
+        self.today = date(2026, 2, 19)
         self.days = [date(2026, 2, 5) + timedelta(days=i) for i in range(14)]
         self.add("鸿蒙智行", [3] * 14, [2] * 14)
-        self.add_months("鸿蒙智行", ["25-11", "26-01", "26-02"], [80, 120, 75], [90, 100, 48])
-        for period in ("26-01", "26-02"):
-            self.assertFalse(self.reports(grain="month", period=period))
-        nov = self.reports(grain="month", period="25-11")["month"]
-        self.assertEqual(nov["month_period"], "25-11")
-        self.assertEqual(nov["totals"][0]["current"], 80)
-        self.assertIsNone(nov["totals"][0]["previous"])
-        self.assertIsNone(nov["totals"][0]["pace"])
-        self.assertTrue(nov["totals"][0]["sources"][0]["sheet"].endswith("by月"))
+        self.add_months("鸿蒙智行", ["25-12", "26-01", "26-02"], [80, 120, 75], [90, 100, 48])
+        self.assertFalse(self.reports(grain="month", period="26-02"))
+        jan = self.reports(grain="month", period="26-01")["month"]
+        self.assertEqual((jan["source_period"], jan["base_period"]), ("26-01", "25-12"))
+        self.assertEqual((jan["totals"][0]["current"], jan["totals"][0]["previous"]), (120, 80))
+        self.assertIsNone(jan["totals"][0]["pace"])
+        self.assertTrue(jan["totals"][0]["sources"][0]["sheet"].endswith("by月"))
+        week = self.reports()["week"]
+        self.assertEqual((week["source_period"], week["base_period"]), ("26WK02", "26WK01"))
+        self.assertEqual((week["totals"][0]["current"], week["totals"][0]["previous"]), (360, 700))
+        self.assertTrue(week["totals"][0]["sources"][0]["sheet"].endswith("by周"))
+        self.today = date(2026, 3, 1)
+        self.assertFalse(self.reports(grain="month", period="26-02"))
 
-    def test_truncated_history_keeps_known_total_and_no_false_zero(self):
+    def test_leap_month_and_skipped_month_do_not_invent_a_comparison(self):
+        self.add_months("鸿蒙智行", ["23-12", "24-02", "25-02"], [1, 3, 5], [2, 4, 6])
+        for label, end in (("24-02", "2024-02-29"), ("25-02", "2025-02-28")):
+            feb = self.reports(grain="month", period=label)["month"]
+            self.assertEqual(feb["end"], end)
+            self.assertIsNone(feb["totals"][0]["previous"])
+            self.assertIsNone(feb["base_period"])
+
+    def test_truncated_history_uses_month_pair_without_inventing_zero(self):
+        self.today = date(2026, 2, 6)
         self.days = [date(2026, 1, 1) + timedelta(days=i) for i in range(31)]
         self.add("鸿蒙智行", [3] * 31, [2] * 31)
-        self.add_months("鸿蒙智行", ["25-12", "26-01"], [41, 93], [22, 62])
+        self.add_months("鸿蒙智行", ["25-11", "25-12", "26-01"], [None, 41, 93], [None, 22, 62])
         self.days = [date(2025, 11, 1), date(2026, 2, 5)]
         self.add("问界", [2, 3], [1, 2])
-        self.assertFalse(self.reports(grain="month", period="25-12"))
+        self.assertFalse(self.reports(grain="month", period="25-11"))
         jan = self.reports(grain="month", period="26-01")["month"]
-        self.assertEqual(jan["totals"][1]["current"], 60)
-        self.assertIsNone(jan["totals"][1]["previous"])
+        self.assertEqual(jan["totals"][1]["current"], 62)
+        self.assertEqual(jan["totals"][1]["previous"], 22)
         self.assertFalse(jan["shares"])
 
     def test_subject_cutoff_uses_earliest_end_across_its_own_sheets(self):
+        self.today = date(2026, 1, 31)
         self.days = [date(2025, 12, 1) + timedelta(days=i) for i in range(65)]
         self.add("鸿蒙智行", [4] * 65, None)
         self.days = self.days[:61]
-        self.add("鸿蒙智行", None, [2] * 62)
+        self.add("鸿蒙智行", None, [2] * 61)
         self.add_months("鸿蒙智行", ["26-01"], [999], None)
         self.days = [date(2026, 2, 5)]
         self.add("问界", [2], [1])
         report = self.reports(grain="month", period="26-01")["month"]
-        self.assertNotIn("month_period", report)
+        self.assertNotIn("source_period", report)
         self.assertEqual(report["end"], "2026-01-30")
         self.assertEqual(report["totals"][0]["current"], 120)

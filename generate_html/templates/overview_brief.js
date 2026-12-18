@@ -1,10 +1,15 @@
 // The workbench text and order chart links share the same report fragments.
 window.OverviewBrief = (() => {
   const modes = {
-    day: {title: "经营日报", label: "日报", prior: "前一天", days: 1},
-    week: {title: "经营周报", label: "近7天", prior: "前7天", days: 7},
-    month: {title: "经营月报", label: "近30天", prior: "前30天", days: 30}
+    day: {title: "经营日报", label: "日报", prior: "前一天"},
+    week: {title: "经营周报", label: "近7天", prior: "前7天"},
+    month: {title: "经营月报", label: "近30天", prior: "前30天"}
   };
+  const calendarModes = {
+    week: {title: "经营周报", label: "完整周", prior: "上周"},
+    month: {title: "经营月报", label: "完整月", prior: "上月"}
+  };
+  const reportMode = (grain, report) => (report.calendar_period ? calendarModes : modes)[grain];
   const span = (start, end) => start === end ? start : start + " 至 " + end;
   const decimal = value => Math.abs(value) > 0 && Math.abs(value) < 0.005
     ? "不足 0.01" : String(Number(Math.abs(value).toFixed(2)));
@@ -36,7 +41,7 @@ window.OverviewBrief = (() => {
   }
 
   function compose(subject, mode, report, batch) {
-    const {title: heading, label, prior} = modes[mode];
+    const {title: heading, label, prior} = reportMode(mode, report);
     const period = span(report.start, report.end), base = span(report.base_start, report.base_end);
     const dates = period + " 对比 " + base;
     const title = subject + heading + (mode === "day" ? "" : "（" + label + "）");
@@ -179,8 +184,9 @@ window.OverviewBrief = (() => {
       panel.classList.add("brief-target");
       panel.querySelector(".panel-head").after(box);
       const mark = (node, date) => {
-        if (report.month_period) {
-          if (date === report.month_period) node.classList.add("brief-current");
+        if (report.source_period) {
+          if (date === report.source_period) node.classList.add("brief-current");
+          else if (date === report.base_period) node.classList.add("brief-base");
           return;
         }
         if (date >= report.start && date <= report.end) node.classList.add("brief-current");
@@ -223,15 +229,15 @@ window.OverviewBrief = (() => {
     const caption = host.querySelector(".brief-tools>span");
     const preview = host.querySelector(".brief-preview");
     const current = () => host.isConnected && isCurrent();
-    const mode = modes[grain];
     const report = reports[grain];
-    // An older data batch can still be visible during the first rebuild.
-    if (!report || report.window_days !== mode.days) {
+    // Do not show old rolling-month results as completed calendar months.
+    if (typeof report?.calendar_period !== "boolean") {
       copy.disabled = true;
-      preview.textContent = Object.keys(reports).length ? "当前订单批次尚未生成滚动摘要" :
-        grain === "day" ? "所选日期暂无完整日数据" : "截至所选周期，缺少连续" + mode.days + "天的日数据";
+      preview.textContent = Object.keys(reports).length ? "当前订单批次尚未更新摘要" :
+        grain === "day" ? "所选日期暂无完整日数据" : "所选周期暂无完整" + (grain === "week" ? "周" : "月") + "报数据";
       return;
     }
+    const mode = reportMode(grain, report);
     const result = compose(subject, grain, report, batch);
     const heading = document.createElement("strong");
     heading.textContent = mode.label;
@@ -241,7 +247,8 @@ window.OverviewBrief = (() => {
       label.textContent = text;
       caption.append(label);
     }
-    caption.title = (report.month_period ? "月表" : "日表") + "汇总 · 历史重算 · 批次 " + batch;
+    const source = report.source_period ? (grain === "week" ? "周表" : "月表") : "日表";
+    caption.title = source + "汇总 · 历史重算 · 批次 " + batch;
     const items = chartItems(result);
     const group = (lines, className) => {
       const section = document.createElement("div");
