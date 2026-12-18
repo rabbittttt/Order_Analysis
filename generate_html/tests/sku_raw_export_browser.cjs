@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {pathToFileURL}=require('node:url'),{createHash}=require('node:crypto');
 const root=path.resolve(__dirname,'..');
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.resolve(root,'../../.test_runtime/node_modules/playwright'));
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.resolve(root,'../.test_runtime/node_modules/playwright'));
 const html=require('./static_report.cjs')(process.argv[2]);
 const inputDir=process.argv[3]||path.dirname(html);
 const source=fs.readFileSync(path.join(root,'templates/dashboard.js'),'utf8');

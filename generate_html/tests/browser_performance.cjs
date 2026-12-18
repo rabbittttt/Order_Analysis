@@ -1,7 +1,7 @@
 // Benchmark the formal main.py output only. No generated HTML is edited.
 const fs=require('fs'),path=require('path'),os=require('os'),crypto=require('crypto');
 const {pathToFileURL}=require('url'),{execFileSync}=require('child_process');
-const project=path.resolve(__dirname,'../../..');
+const project=path.resolve(__dirname,'../..');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test_runtime/node_modules/playwright'));
 const arg=(key,fallback)=>process.argv.find(s=>s.startsWith('--'+key+'='))?.split('=').slice(1).join('=')||fallback;
 const label=arg('label','baseline'),runs=Number(arg('runs','5')),profile=process.argv.includes('--profile');

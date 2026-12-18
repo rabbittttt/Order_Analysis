@@ -1,7 +1,7 @@
 // Compare the formal dashboard with the formal source Excel, without changing business data.
 const assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs');
 const {pathToFileURL}=require('node:url'),{execFileSync}=require('node:child_process');
-const project=path.resolve(__dirname,'../../..'),root=path.resolve(__dirname,'..');
+const project=path.resolve(__dirname,'../..'),root=path.resolve(__dirname,'..');
 const {chromium}=require(path.join(project,'.test_runtime/node_modules/playwright'));
 
 // Independent acceptance fixture: user-provided denominators, never backend-derived.

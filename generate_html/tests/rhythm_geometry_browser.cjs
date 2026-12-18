@@ -1,6 +1,6 @@
 // Checks the formal main.py output; never creates or substitutes a test page.
 const path=require('path'),fs=require('fs'),crypto=require('crypto'),assert=require('assert'),{gunzipSync}=require('zlib'),{pathToFileURL}=require('url');
-const project=path.resolve(__dirname,'../../..'),{chromium}=require(path.join(project,'.test_runtime/node_modules/playwright'));
+const project=path.resolve(__dirname,'../..'),{chromium}=require(path.join(project,'.test_runtime/node_modules/playwright'));
 const out=process.env.RHYTHM_ARTIFACT_DIR||path.join(project,'.test_outputs/rhythm_geometry');
 // Baseline comparison is opt-in: never compare new business data with a stale run.
 const baselinePath=process.env.RHYTHM_BASELINE,baseline=baselinePath?JSON.parse(fs.readFileSync(baselinePath,'utf8')):null;

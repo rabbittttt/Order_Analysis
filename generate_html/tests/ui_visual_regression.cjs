@@ -32,7 +32,7 @@ for (let index = 0; index < args.length; index++) {
 }
 assert(args.filter(arg => ['--baseline-ref', '--baseline-css-ref', '--baseline-css'].includes(arg)).length <= 1, 'Choose one baseline mode');
 const root = path.resolve(__dirname, '..');
-const project = path.resolve(root, '../..');
+const project = path.dirname(root);
 const templates = path.join(root, 'templates');
 const referenceFile = value('--baseline-css', null);
 const cssOnly = Boolean(referenceFile || args.includes('--baseline-css-ref'));

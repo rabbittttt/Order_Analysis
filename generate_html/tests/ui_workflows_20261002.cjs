@@ -1,6 +1,6 @@
 // End-to-end interactions on the actual main.py output, with isolated browser storage.
 const fs=require('fs'),path=require('path'),assert=require('assert'),{pathToFileURL}=require('url');
-const project=path.resolve(__dirname,'../../..'),{chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test_runtime/node_modules/playwright'));
+const project=path.resolve(__dirname,'../..'),{chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test_runtime/node_modules/playwright'));
 const out=path.join(project,'.test_outputs/ui_audit_20261002/after');
 const base=new URL(process.env.DASHBOARD_URL||'http://127.0.0.1:8767/');
 (async()=>{

@@ -1,8 +1,20 @@
 # Local business configuration is not versioned.
 /config/
+/data/
+/output_file/
+/releases/
+/历史归档/
+
+# Local project settings and assistant state.
+/.idea/
+/.codex/
+/.workbuddy/
+/.venv/
 
 # Local audit logs, screenshots, caches, and migration snapshots.
 /.test_outputs/
+/.test_runtime/
+/analysis_outputs/
 
 # Local update helper.
 update_script.bat

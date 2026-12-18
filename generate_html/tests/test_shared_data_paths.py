@@ -13,6 +13,14 @@ from core.data_paths import orders_input_directory, shared_data_root
 
 
 class SharedDataPathsTests(TestCase):
+    def test_standalone_entrypoints_share_the_repository_root(self):
+        from core.data_paths import PROJECT_ROOT
+        self.assertEqual(PROJECT_ROOT / "generate_html", Path(__file__).resolve().parents[1])
+        for launcher in ("启动订单分析.cmd", "生成订单分析静态网页.cmd", "交付回执.ps1"):
+            self.assertTrue((PROJECT_ROOT / launcher).is_file(), launcher)
+        with patch.dict(os.environ, {"PLANHUB_DATA_ROOT": "", "ORDER_DASHBOARD_INPUT": "", "SHARED_DATA_ROOT": ""}):
+            self.assertEqual(orders_input_directory(), PROJECT_ROOT.parent / "工作台数据" / "shared" / "订单汇总")
+
     def test_input_state_and_logs_agree_on_workbench_root(self):
         from core.data_paths import dynamic_log_directory, persistent_directory
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {

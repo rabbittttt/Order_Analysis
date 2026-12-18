@@ -1,7 +1,7 @@
 // Browser fixtures use the same Project Python as the normal launcher.
 const fs = require('node:fs');
 const path = require('node:path');
-const projectRoot = path.resolve(__dirname, '../../..');
+const projectRoot = path.resolve(__dirname, '../..');
 
 module.exports = function sharedPython(configured) {
   if (configured) {

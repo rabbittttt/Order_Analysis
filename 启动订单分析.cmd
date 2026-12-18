@@ -4,7 +4,7 @@ chcp 65001 >nul
 title 订单分析动态看板
 cd /d "%~dp0"
 
-rem An explicit relative interpreter is anchored to this scripts directory.
+rem An explicit relative interpreter is anchored to the order project root.
 set "orderPython=%ORDER_ANALYSIS_PYTHON%"
 if defined orderPython (
     for %%I in ("%orderPython%") do set "orderPython=%%~fI"

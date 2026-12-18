@@ -2,7 +2,7 @@
 // No alternate HTML page or duplicate JS business calculation is generated.
 const path=require('path'),assert=require('assert'),fs=require('fs');
 const {pathToFileURL}=require('url'),{execFileSync}=require('child_process');
-const root=path.resolve(__dirname,'..'),project=path.resolve(root,'../..');
+const root=path.resolve(__dirname,'..'),project=path.dirname(root);
 const {chromium}=require(path.join(project,'.test_runtime/node_modules/playwright'));
 (async()=>{
  const fixture=execFileSync(require('./shared_python.cjs')(process.env.PYTHON_EXE),['-c',

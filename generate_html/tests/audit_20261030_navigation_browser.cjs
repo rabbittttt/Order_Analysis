@@ -1,6 +1,6 @@
 // Exercise out-of-order decompression on the formal dashboard in isolated memory.
 const assert=require('assert'),path=require('path'),{pathToFileURL}=require('url');
-const project=path.resolve(__dirname,'../../..');
+const project=path.resolve(__dirname,'../..');
 const {chromium}=require(path.join(project,'.test_runtime/node_modules/playwright'));
 (async()=>{
  const browser=await chromium.launch({headless:true,channel:'msedge'}),errors=[];

@@ -1,6 +1,6 @@
 # 鸿蒙智行订单分析
 
-动态运行与批注统一存放在同级 `工作台数据/database/orderiq/`；可通过 `PLANHUB_DATA_ROOT` 覆盖根目录，相对值按订单项目根解析。静态导出仍可选择输出文件。发布版使用包外 `planhub-runtime/database/orderiq/`。从旧目录升级时，先停服备份，按计划工作台的 `integration/storage-migration.example.json` 准备实际迁移清单。用 `scripts/migrate-storage.py <清单>` 预览，经核对后加 `--apply` 执行。
+动态运行与批注统一存放在同级 `工作台数据/database/orderiq/`；可通过 `PLANHUB_DATA_ROOT` 覆盖根目录，相对值按订单项目根解析。静态导出仍可选择输出文件。发布版使用包外 `planhub-runtime/database/orderiq/`。从旧目录升级时，先停服备份，按计划工作台的 `integration/storage-migration.example.json` 准备实际迁移清单。在计划工作台目录用 `scripts/migrate-storage.py <清单>` 预览，经核对后加 `--apply` 执行。
 
 订单分析与同级 `销量预测/` 项目已完全分开：两者独立维护代码、配置、模板、生成结果和缓存。它们只读取相同的共享业务输入，不互相导入代码，不调用对方入口。销量预测的完整使用说明位于同级项目 `销量预测/README.md`。
 
@@ -8,16 +8,16 @@
 
 ## 运行
 
-所有项目默认共用所在 `Project/.venv`。新电脑先按共享环境要求安装 Python 3.11+，在 `Project` 根目录双击“初始化共享环境.cmd”重建共享环境并安装依赖；不要复制旧电脑的 `.venv`。保留 `Project/订单分析/scripts/` 和共享数据的相对布局，`Project` 的上级目录和盘符可以不同。
+所有项目默认共用所在 `Project/.venv`。新电脑先按共享环境要求安装 Python 3.11+，在 `Project` 根目录双击“初始化共享环境.cmd”重建共享环境并安装依赖；不要复制旧电脑的 `.venv`。保留 `Project/订单分析/` 和共享数据的相对布局，`Project` 的上级目录和盘符可以不同。
 
-双击 `scripts/启动订单分析.cmd` 启动动态看板；双击 `scripts/生成订单分析静态网页.cmd` 生成可离线打开的单文件 HTML，默认输出 `output_file/鸿蒙智行订单分析汇总_静态版.html`。运行方式详见 [SERVER.md](SERVER.md)。启动器从自身位置向上找到最近名为 `Project` 的目录，固定使用其 `.venv\Scripts\python.exe`，不会优先子项目 `.venv` 或回退 PATH。共享环境缺失、损坏或缺少依赖时明确提示初始化或安装命令。`ORDER_ANALYSIS_PYTHON` 可显式覆盖解释器；相对值按启动器所在 `scripts/` 目录解析。
+双击 `启动订单分析.cmd` 启动动态看板；双击 `生成订单分析静态网页.cmd` 生成可离线打开的单文件 HTML，默认输出 `output_file/鸿蒙智行订单分析汇总_静态版.html`。运行方式详见 [SERVER.md](SERVER.md)。启动器从自身位置向上找到最近名为 `Project` 的目录，固定使用其 `.venv\Scripts\python.exe`，不会优先子项目 `.venv` 或回退 PATH。共享环境缺失、损坏或缺少依赖时明确提示初始化或安装命令。`ORDER_ANALYSIS_PYTHON` 可显式覆盖解释器；相对值按启动器所在的订单分析项目根目录解析。
 
 浏览器测试生成 Python 夹具时也默认使用所在 `Project/.venv`；既有 `PYTHON_EXE`、`PYTHON_BINARY` 可显式覆盖。带目录的相对值按“订单分析”项目根目录解析，显式命令名保持兼容。
 
-从本项目的 `scripts/generate_html/` 手动运行：
+从本项目的 `generate_html/` 手动运行：
 
 ```powershell
-..\..\..\.venv\Scripts\python.exe main.py --no-open
+..\..\.venv\Scripts\python.exe main.py --no-open
 ```
 
 默认输入为同级 `工作台数据/shared/订单汇总/`；`ORDER_DASHBOARD_INPUT` 可指定输入目录，显式 `SHARED_DATA_ROOT` 则选择其下的 `订单汇总/`。默认和环境配置路径不依赖当前命令行目录。不在代码中写入本机盘符。`SHARED_DATA_ROOT` 可指定共享根目录，推荐相对值 `../工作台数据/shared`，统一相对于“订单分析”项目根目录解析，也兼容绝对路径。显式 `--input` 和 `--output` 可覆盖本次输入和输出，其相对值仍按运行命令时的当前目录解析。
@@ -31,7 +31,9 @@
     database/orderiq/runtime/   动态批次与当前指针
     logs/orderiq/               动态服务和构建日志
   订单分析/
-    scripts/generate_html/      本项目代码、配置、模板和测试
+    启动订单分析.cmd            动态看板入口
+    生成订单分析静态网页.cmd    离线导出入口
+    generate_html/              本项目代码、配置、模板和测试
     output_file/                静态 HTML 与静态导出日志
   销量预测/                     独立预测项目，不作为本项目依赖
 ```
@@ -222,10 +224,10 @@ SKU是配置组合，不等于单一外观或内饰选项。长尾分布关注�
 修改代码前阅读 `README_AI.md`，保持 core/modules/templates 三层结构。仅修改本项目文件；预测项目需要独立修改和验证，不同步复制回另一项目。
 
 ```powershell
-..\..\..\.venv\Scripts\python.exe -m compileall core modules main.py
+..\..\.venv\Scripts\python.exe -m compileall core modules main.py
 node --check templates/dashboard.js
-..\..\..\.venv\Scripts\python.exe main.py --check --no-open
-..\..\..\.venv\Scripts\python.exe -m unittest discover -s tests
+..\..\.venv\Scripts\python.exe main.py --check --no-open
+..\..\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
 浏览器验收包括主体切换、模块切换、日周月切换、来源定位、底表搜索及 Excel 导出。业务数据和生成报告不纳入 Git。

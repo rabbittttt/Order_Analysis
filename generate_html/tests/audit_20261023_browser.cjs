@@ -1,6 +1,6 @@
 // Exercise the formal generated page with isolated in-memory source scenarios.
 const path=require('path'),assert=require('assert'),{pathToFileURL}=require('url');
-const project=path.resolve(__dirname,'../../..');
+const project=path.resolve(__dirname,'../..');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test_runtime/node_modules/playwright'));
 const base=pathToFileURL(require('./static_report.cjs')());
 (async()=>{

@@ -1,6 +1,6 @@
 // Audit the formal main.py output only; screenshots never modify its data.
 const fs=require('fs'),path=require('path'),assert=require('assert'),{pathToFileURL}=require('url');
-const project=path.resolve(__dirname,'../../..');
+const project=path.resolve(__dirname,'../..');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test_runtime/node_modules/playwright'));
 const phase=process.argv.includes('--before')?'before':'after';
 const output=path.join(project,'.test_outputs/ui_audit_20261002',phase);

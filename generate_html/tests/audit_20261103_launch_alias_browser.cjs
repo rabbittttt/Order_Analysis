@@ -1,7 +1,7 @@
 // Render production-reader fixtures in the formal main.py page, without editing HTML or inputs.
 const assert=require('node:assert/strict'),path=require('node:path');
 const {execFileSync}=require('node:child_process'),{pathToFileURL}=require('node:url');
-const project=path.resolve(__dirname,'../../..');
+const project=path.resolve(__dirname,'../..');
 const {chromium}=require(path.join(project,'.test_runtime/node_modules/playwright'));
 const fixture=JSON.parse(execFileSync(require('./shared_python.cjs')(process.env.PYTHON_BINARY),['-X','utf8','-B','-c',String.raw`
 import json

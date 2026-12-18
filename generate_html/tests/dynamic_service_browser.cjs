@@ -1,6 +1,6 @@
 // Real HTTP service + isolated persistent state. Never writes production annotations.
 const fs=require('fs'),path=require('path'),net=require('net'),assert=require('assert'),{spawn}=require('child_process');
-const project=path.resolve(__dirname,'../../..'),root=path.resolve(__dirname,'..');
+const project=path.resolve(__dirname,'../..'),root=path.resolve(__dirname,'..');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test_runtime/node_modules/playwright'));
 const python=process.env.ORDER_PYTHON||path.resolve(project,'../.venv/Scripts/python.exe');
 (async()=>{

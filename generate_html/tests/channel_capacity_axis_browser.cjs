@@ -1,7 +1,7 @@
 // Exercise the actual channel component with isolated display-only fixtures.
 // Pass --html <generated.html> to verify the code embedded in a rebuilt report.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const project=path.resolve(__dirname,'../../..'),root=path.resolve(__dirname,'..');
+const project=path.resolve(__dirname,'../..'),root=path.resolve(__dirname,'..');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test_runtime/node_modules/playwright'));
 const htmlIndex=process.argv.indexOf('--html'),html=htmlIndex<0?'':fs.readFileSync(process.argv[htmlIndex+1],'utf8');
 const script=html||fs.readFileSync(path.join(root,'templates/dashboard.js'),'utf8');

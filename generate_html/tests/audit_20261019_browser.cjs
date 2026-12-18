@@ -1,6 +1,6 @@
 // Use the formal main output; inject isolated evidence, never write test pages.
 const path=require('path'),assert=require('assert'),fs=require('fs'),{pathToFileURL}=require('url'),{execFileSync}=require('child_process');
-const project=path.resolve(__dirname,'../../..'),root=path.resolve(__dirname,'..');
+const project=path.resolve(__dirname,'../..'),root=path.resolve(__dirname,'..');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test_runtime/node_modules/playwright'));
 (async()=>{
  const browser=await chromium.launch({headless:true,channel:'msedge'}),errors=[];let checks=0;

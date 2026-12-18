@@ -6,8 +6,7 @@ import os
 from pathlib import Path
 
 
-CODE_ROOT = Path(__file__).resolve().parents[2]
-PROJECT_ROOT = CODE_ROOT.parent if CODE_ROOT.name.lower() == "scripts" else CODE_ROOT
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 SALES_SUMMARY = "鸿蒙智行销量数据汇总.xlsx"

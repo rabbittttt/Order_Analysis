@@ -1,6 +1,6 @@
 // Check the formal main.py output against the source progress, without calculating shares.
 const path=require('path'),assert=require('assert'),{gunzipSync}=require('zlib'),{pathToFileURL}=require('url');
-const project=path.resolve(__dirname,'../../..');
+const project=path.resolve(__dirname,'../..');
 const {chromium}=require(path.join(project,'.test_runtime/node_modules/playwright'));
 const metric='累计直接大定占比';
 function decode(block){

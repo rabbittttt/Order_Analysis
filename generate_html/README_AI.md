@@ -38,7 +38,7 @@ class XxxModule:
 
 - 销量预测已迁至同级独立项目。订单入口仅构建订单模块，不注册销量预测、不刷新预测汇总、不输出预测 HTML 或 forecast_assets。两边使用独立文件，禁止跨项目 import、软链接或代码自动同步。
 - 预测专属模块、工具、计算脚本、模板分支和回归测试已从本仓库移除，不保留停用副本。公共阶段身份读取仍用于小订、首销实际节奏；不得因整理表同时供预测使用而删除订单仍依赖的读取逻辑。
-- 本仓库仅维护订单分析。旧 `销量规律/` 目录及其专属日历、测试引用已移除；维护和 Git 发布范围均为当前 `scripts` 仓库。
+- 本仓库仅维护订单分析。旧 `销量规律/` 目录及其专属日历、测试引用已移除；维护和 Git 发布范围均为订单分析项目根目录的 Git 仓库。
 - 输入由 `core/data_paths.py` 默认选择 `../工作台数据/shared/订单汇总`；`--input`、`ORDER_DASHBOARD_INPUT` 可明确指定目录，显式 `SHARED_DATA_ROOT` 仍支持。缺失时不回退项目旧副本。后台每 60 秒检查，九份指定 Excel 中任一份修改时间或小订首销发布修订变化，再确认稳定 60 秒后由独立进程计算，前台每 15 秒同步版本；详见 SERVER.md。共享输入只读。动态命令行和同步任务使用 publish_only=True，在 runtime/.cache/excel 按文件内容复用解析结果。修改工作簿解析语义或缓存格式时需递增 core/excel.py 的 _DATA_CACHE_VERSION。
 - 共享订单输入的阶段身份从 `database/vehicle-config/campaigns/campaigns.sqlite3` 只读当前已发布版本，首次使用须先发布。生成期间固定同一版本，自动批次复制该版本为“小订首销发布.json”。`VEHICLE_CONFIG_CAMPAIGN_SNAPSHOT` 可显式指定 JSON，`VEHICLE_CONFIG_CAMPAIGN_DB` 可指定车型配置数据库。自定义订单目录支持其本地固定版或历史整理表。`鸿蒙智行销量数据汇总.xlsx` 作为只读底表随批次发布，供查询和下载。
 
@@ -62,11 +62,11 @@ class XxxModule:
 requirements.txt 列出服务运行依赖。下面额外安装的 httpx2 供 Starlette 的 TestClient 运行接口测试。
 
 ```powershell
-..\..\..\.venv\Scripts\python.exe -m pip install -r requirements.txt "httpx2>=2,<3"
-..\..\..\.venv\Scripts\python.exe -m compileall core modules main.py server.py package_release.py
+..\..\.venv\Scripts\python.exe -m pip install -r requirements.txt "httpx2>=2,<3"
+..\..\.venv\Scripts\python.exe -m compileall core modules main.py server.py package_release.py
 node --check templates\dashboard.js
-..\..\..\.venv\Scripts\python.exe main.py --check --no-open
-..\..\..\.venv\Scripts\python.exe -m unittest discover -s tests
+..\..\.venv\Scripts\python.exe main.py --check --no-open
+..\..\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
 检查本次 `generate_html_YYYYMMDD_HHMMSS.log` 中没有异常，并在浏览器测试主体切换、标签置灰、日/周/月和底表搜索。
@@ -74,7 +74,7 @@ node --check templates\dashboard.js
 ## 故障与交付定位
 
 生成时间可打开本页刷新诊断。服务与文件对照见 SERVER.md。推送后运行仓库根的「交付回执.ps1」并在交付消息中引用结果，读取本地与远端提交、指定服务的运行指纹和批次。
-共享业务规则的本机文件为 scripts/config/shared_config.py。配置管理维护该文件，SOP 与门户 SOP 启动器消费同一路径；备份应随本机业务配置执行。迁移时先验证三个消费者，再停用旧路径。
+共享业务规则的本机文件为 config/shared_config.py。配置管理维护该文件，SOP 与门户 SOP 启动器消费同一路径；备份应随本机业务配置执行。迁移时先验证三个消费者，再停用旧路径。
 
 阅读热点按问题定位：Excel 合并查 core/excel.py 的 merge_source_sheets，源表格式查 core/excel_format.py 的 format_excel_cell；底表交互查 dashboard.js 的 renderRaw，批次切换查 synchronizeDataset。大体积离线 HTML 在浏览器中打开。
 
