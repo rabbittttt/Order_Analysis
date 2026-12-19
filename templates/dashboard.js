@@ -1996,20 +1996,20 @@
       <section class="raw-main">
         <div class="raw-toolbar">
           <div class="raw-title">
-            <strong>${esc(file?.name||"")}</strong>
+            <strong title="${esc(file?.name||"")}">${esc(file?.name||"")}</strong>
             <label class="raw-file-picker"><span class="sr-only">选择底表文件</span>
-              <select id="rawFile" aria-label="选择底表文件">${DATA.raw_files.map((item,index)=>`<option value="${index}"${index===state.rawFile?" selected":""}>${esc(item.name)}</option>`).join("")}</select>
+              <select id="rawFile" aria-label="选择底表文件" title="${esc(file?.name||"")}">${DATA.raw_files.map((item,index)=>`<option value="${index}"${index===state.rawFile?" selected":""}>${esc(item.name)}</option>`).join("")}</select>
             </label>
-            <small>${sheet?.total_rows||0} 行 × ${sheet?.total_cols||0} 列 · <span id="rawMatchCount" role="status" aria-live="polite">${DYNAMIC?result.total:Math.max(visibleRows.length-1,0)} 条数据（不含表头）</span></small>
+            <small>${sheet?.total_rows||0} 行 × ${sheet?.total_cols||0} 列 · <span id="rawMatchCount" role="status" aria-live="polite" title="数据条数不含表头">${DYNAMIC?result.total:Math.max(visibleRows.length-1,0)} 条</span></small>
           </div>
-          <label class="raw-sheet-picker"><span>Sheet</span><select id="rawSheet">${(file?.sheets||[]).map((item,index)=>`<option value="${index}">${esc(item.name)}</option>`).join("")}</select></label>
+          <label class="raw-sheet-picker"><span>Sheet</span><select id="rawSheet" title="${esc(sheet?.name||"")}">${(file?.sheets||[]).map((item,index)=>`<option value="${index}">${esc(item.name)}</option>`).join("")}</select></label>
           <button type="button" class="export-button secondary" id="rawFullscreen" aria-pressed="${rawFullscreen}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4a1 1 0 0 1 1-1h5m6 0h5a1 1 0 0 1 1 1v5m0 6v5a1 1 0 0 1-1 1h-5m-6 0H4a1 1 0 0 1-1-1v-5"/></svg><span>${rawFullscreen?'退出全屏':'全屏'}</span>
           </button>
           <div class="raw-actions">
             <div class="raw-search-group">
-              <label><span class="sr-only">表内搜索</span><input id="rawSearch" type="search" maxlength="500" value="${esc(state.rawQuery)}" placeholder="在当前 Sheet 中搜索" aria-controls="rawTable" aria-describedby="rawMatchCount"></label>
-              <button type="button" id="clearRawSearch" ${state.rawQuery?"":"disabled"}>清空搜索</button>
+              <label><span class="sr-only">表内搜索</span><input id="rawSearch" type="search" maxlength="500" value="${esc(state.rawQuery)}" placeholder="搜索本表" aria-controls="rawTable" aria-describedby="rawMatchCount"></label>
+              <button type="button" id="clearRawSearch" title="清空搜索" aria-label="清空搜索" ${state.rawQuery?"":"disabled"}>清空</button>
             </div>
             <div class="raw-freeze-controls" role="group" aria-label="锁窗格">
               <label class="raw-freeze-toggle"><input id="rawFreezeRow" type="checkbox" ${state.rawFreezeRow?"checked":""}><span>锁定首行</span></label>
@@ -2066,7 +2066,7 @@
     let searchRevision=0;
     function updateRawSearch(){
       const filtered=visibleRawRows(rows,state.rawQuery);visibleRows=filtered;
-      rawRoot.innerHTML=renderRawTable(filtered,state,sheet?.total_cols);rawRoot.scrollTop=0;$('#rawMatchCount').textContent=`${Math.max(filtered.length-1,0)} 条数据（不含表头）`;
+      rawRoot.innerHTML=renderRawTable(filtered,state,sheet?.total_cols);rawRoot.scrollTop=0;$('#rawMatchCount').textContent=`${Math.max(filtered.length-1,0)} 条`;
       $('#rawEmpty').hidden=filtered.length>1;$('#clearRawSearch').disabled=!state.rawQuery;applyRawFrozenColumns(filtered);
     }
     async function fetchRawPage(revision){
@@ -2079,7 +2079,7 @@
         if(!current()||query!==state.rawQuery||offset!==state.rawOffset)return;
         result=next;rows=next.rows;visibleRows=rows;rawRowsCache=rows;$('#exportRaw').disabled=false;
         rawRoot.innerHTML=renderRawTable(rows,state,sheet?.total_cols);rawRoot.scrollTop=0;
-        $('#rawMatchCount').textContent=`${next.total} 条数据（不含表头）`;$('#rawEmpty').hidden=next.total>0;
+        $('#rawMatchCount').textContent=`${next.total} 条`;$('#rawEmpty').hidden=next.total>0;
         $('#rawSearchError')?.remove();applyRawFrozenColumns(rows);pagination();syncUrl('replace');
       }catch(error){
         if(!current())return;
