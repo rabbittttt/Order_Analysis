@@ -68,7 +68,7 @@ const api=new Function('$','document','state','DATA','RAW_BLOCKS','decompressJso
     def test_large_raw_sheet_width_and_render_do_not_spread_rows_as_arguments(self):
         result = self.js(r'''
 const begin=source.indexOf('  function rawCellIsData'),end=source.indexOf('  function applyRawFrozenColumns',begin);
-const render=source.split('\n').find(line=>line.startsWith('  function renderRawTable'));
+const render=source.slice(source.indexOf('  function renderRawTable'),source.indexOf('  async function exportRaw('));
 const api=new Function('fmt','esc',source.slice(begin,end)+render+';return {rawTitleColumnCount,renderRawTable};')(String,String);
 const rows=Array.from({length:150000},()=>['测试车',12]);rows[rows.length-1]=['尾行',3,0];
 const count=api.rawTitleColumnCount(rows),html=api.renderRawTable(rows);
@@ -79,7 +79,7 @@ console.log(JSON.stringify({titleColumns:count,rows:(html.match(/<tr>/g)||[]).le
     def test_empty_raw_table_is_still_renderable(self):
         result = self.js(r'''
 const begin=source.indexOf('  function rawCellIsData'),end=source.indexOf('  function applyRawFrozenColumns',begin);
-const render=source.split('\n').find(line=>line.startsWith('  function renderRawTable'));
+const render=source.slice(source.indexOf('  function renderRawTable'),source.indexOf('  async function exportRaw('));
 const api=new Function('fmt','esc',source.slice(begin,end)+render+';return {rawTitleColumnCount,renderRawTable};')(String,String);
 console.log(JSON.stringify({width:api.rawTitleColumnCount([]),html:api.renderRawTable([])}));
 ''')

@@ -407,7 +407,7 @@
     return assignMixColor(scale,key);
   }
   let moduleLabels = DATA.config.module_labels;
-  const state = {subject:null,module:"overview",grain:"week",period:null,rawFile:0,rawSheet:0,rawQuery:"",rawOffset:0,rawFreezeRow:true,rawFreezeColumn:false,rawFreezeFirstColumn:true};
+  const state = {subject:null,module:"overview",grain:"week",period:null,rawFile:0,rawSheet:0,rawQuery:"",rawOffset:0,rawFilters:[],rawSort:null,rawFreezeRow:true,rawFreezeColumn:false,rawFreezeFirstColumn:true};
   const boardCache={};
   async function getDashboard(subjectId=state.subject,moduleId=state.module){
     const key=`${DYNAMIC?DATA.dataset_id+"|":""}${subjectId}|${moduleId}`;
@@ -689,7 +689,8 @@
         if(state.rawQuery)params.set('rawQuery',state.rawQuery);else params.delete('rawQuery');
         if(state.rawOffset)params.set('rawOffset',state.rawOffset);else params.delete('rawOffset');
       }else for(const key of ['rawFile','rawSheet','rawQuery','rawOffset'])params.delete(key);
-      history[`${mode}State`]({...(mode==='replace'?history.state:{}),dashboard:true},"",url);
+      const rawColumns=state.module==='raw'?{filters:state.rawFilters,sort:state.rawSort}:null;
+      history[`${mode}State`]({...(mode==='replace'?history.state:{}),dashboard:true,rawColumns},"",url);
       rememberReadingPosition();
     }catch(error){console.debug("[导航状态] 当前环境不支持写入网址",error)}
   }
@@ -705,6 +706,9 @@
     const file=DATA.raw_files.findIndex(item=>item.name===params.get('rawFile'));
     state.rawFile=Math.max(file,0);
     state.rawSheet=Math.max(DATA.raw_files[state.rawFile]?.sheets.findIndex(item=>item.name===params.get('rawSheet'))??0,0);
+    const columns=history.state?.rawColumns;
+    state.rawFilters=columns?.filters||[];
+    state.rawSort=columns?.sort||null;
     state.rawQuery=params.get('rawQuery')||'';state.rawOffset=Math.max(0,Number(params.get('rawOffset'))||0);
   }
   async function restoreLocationState(){
@@ -740,6 +744,7 @@
     bindStatic();renderSubjectSelect();if(await ensureState()===false)return;await renderAll();syncUrl("replace");
   }
   function bindStatic(){
+    bindRawFullscreen();
     bindTrendAnnotationTooltips();
     history.scrollRestoration='manual';
     let readingTimer;
@@ -953,6 +958,9 @@
     });
   }
   async function renderPage(){
+    if(state.module!=='raw')exitRawFullscreen();
+    rawResizeObserver?.disconnect();
+    $('#rawColumnMenu')?.close();
     bindTrendAnnotationTooltips.hide?.();
     rhythmObserver?.disconnect();rhythmObserver=null;
     channelPanelResizeObserver?.disconnect();channelPanelResizeObserver=null;
@@ -1673,27 +1681,308 @@
   function renderUnknown(){return '<div class="empty-image">暂不支持该组件</div>'}
 
   let rawRowsCache=[],rawRowsKey=null,rawRenderRevision=0,rawSearchTimer=null;
-  let pendingRawPage=null;
+  let pendingRawPage=null,rawResizeObserver=null;
   const rawPageLimit=200;
-  function rawParams(fileIndex=state.rawFile,sheetIndex=state.rawSheet,query=state.rawQuery,offset=state.rawOffset){return {file:fileIndex,sheet:sheetIndex,q:query,offset,limit:rawPageLimit}}
+  let rawFullscreen=false,rawNative=false;
+  function showRawFullscreen(enabled){
+    rawFullscreen=enabled;
+    document.documentElement.classList.toggle('raw-fullscreen',enabled);
+    const button=$('#rawFullscreen');
+    if(button){
+      button.setAttribute('aria-pressed',String(enabled));
+      button.querySelector('span').textContent=enabled?'退出全屏':'全屏';
+    }
+    if(!enabled)requestAnimationFrame(()=>{syncTopbarQuickLayout();syncModuleNavOverflow()});
+  }
+  function exitRawFullscreen(){
+    if(!rawFullscreen)return;
+    showRawFullscreen(false);
+    if(rawNative&&document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+    rawNative=false;
+  }
+  async function toggleRawFullscreen(){
+    if(rawFullscreen){exitRawFullscreen();return;}
+    showRawFullscreen(true);
+    // In a portal without fullscreen permission the CSS layout still fills the frame.
+    if(!document.fullscreenEnabled||document.fullscreenElement)return;
+    try{
+      await document.documentElement.requestFullscreen();
+      rawNative=document.fullscreenElement===document.documentElement;
+      if(!rawFullscreen&&rawNative)await document.exitFullscreen();
+    }catch{/* Keep the in-frame layout. */}
+  }
+  function bindRawFullscreen(){
+    document.addEventListener('fullscreenchange',()=>{
+      if(rawNative&&!document.fullscreenElement)exitRawFullscreen();
+    });
+    document.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&rawFullscreen&&!$('#rawColumnMenu'))exitRawFullscreen();
+    });
+  }
+  function resetRawColumns(target=state){
+    target.rawFilters=[];
+    target.rawSort=null;
+    target.rawOffset=0;
+  }
+  function rawColumnParams({rawFilters,rawSort}){
+    const params={};
+    if(rawFilters?.length)params.filters=JSON.stringify(rawFilters);
+    if(rawSort){params.sort=rawSort.column;params.direction=rawSort.direction;}
+    return params;
+  }
+  function rawParams(view=state){
+    return {file:view.rawFile,sheet:view.rawSheet,q:view.rawQuery,offset:view.rawOffset,limit:rawPageLimit,...rawColumnParams(view)};
+  }
+  function rawColumnName(header,column){
+    return String(header?.[column]??'').trim()||`第 ${column+1} 列`;
+  }
+  // Static workbooks use the same display strings and ordering rules as /api/raw.
+  function rawSortKey(value){
+    const text=String(value??'').trim();
+    if(!text)return null;
+    if(/^[+-]?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?%?$/.test(text)){
+      const number=Number(text.replace(/[,%]/g,''))/(text.endsWith('%')?100:1);
+      if(Number.isFinite(number))return [0,number];
+    }
+    const date=text.match(/^(\d{4}|\d{2})[-/.年](\d{1,2})(?:[-/.月](\d{1,2})日?)?(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+    if(date){
+      const [,year,month,day=1,hour=0,minute=0,second=0]=date;
+      return [1,+year<100?2000+(+year):+year,+month,+day,+hour,+minute,+second];
+    }
+    return [2,text.toLowerCase()];
+  }
+  function compareRawKeys(a,b,direction){
+    if(a===null||b===null)return Number(a===null)-Number(b===null);
+    for(let i=0;i<a.length;i++){
+      if(a[i]!==b[i])return (a[i]<b[i]?-1:1)*direction;
+    }
+    return 0;
+  }
+  function matchingRawRows(rows,query,filters=[]){
+    const checks=filters.map(({column,values,contains})=>{
+      if(values){
+        const selected=new Set(values);
+        return row=>selected.has(String(row[column]??''));
+      }
+      const term=contains.trim().toLowerCase();
+      return row=>String(row[column]??'').toLowerCase().includes(term);
+    });
+    const matches=filterRawRows(rows.slice(1),query);
+    return checks.length?matches.filter(row=>checks.every(test=>test(row))):matches;
+  }
+  function visibleRawRows(rows,query){
+    if(!rows.length)return [];
+    let matches=matchingRawRows(rows,query,state.rawFilters);
+    if(state.rawSort){
+      const {column,direction}=state.rawSort,sign=direction==='asc'?1:-1;
+      matches=matches.map(row=>({row,key:rawSortKey(row[column])}))
+        .sort((a,b)=>compareRawKeys(a.key,b.key,sign)).map(item=>item.row);
+    }
+    matches.unshift(rows[0]);
+    return matches;
+  }
+  async function rawChoices(column,term){
+    if(DYNAMIC)return apiJson('raw',{...rawParams(),facet:column,term});
+    const other=state.rawFilters.filter(item=>item.column!==column);
+    const distinct=new Set(),needle=term.trim().toLowerCase();
+    for(const row of matchingRawRows(rawRowsCache,state.rawQuery,other)){
+      const value=String(row[column]??'');
+      if(value.toLowerCase().includes(needle))distinct.add(value);
+    }
+    return {values:Array.from(distinct).slice(0,200),total:distinct.size};
+  }
+  function openRawColumn(button,header,apply){
+    const column=Number(button.dataset.rawColumn);
+    const filter=state.rawFilters.find(item=>item.column===column);
+    const selected=new Set(filter?.values);
+    const direction=state.rawSort?.column===column?state.rawSort.direction:'none';
+    const dialog=document.createElement('dialog');
+    dialog.id='rawColumnMenu';
+    dialog.setAttribute('aria-labelledby','rawColumnName');
+    dialog.innerHTML=`
+      <div class="raw-menu-heading"><strong id="rawColumnName">${esc(rawColumnName(header,column))}</strong>
+        <button type="button" aria-label="关闭" data-dismiss>×</button></div>
+      <div class="raw-sort-actions" role="group" aria-label="排序">
+        <button type="button" data-sort="asc">↑ 升序</button>
+        <button type="button" data-sort="desc">↓ 降序</button>
+        <button type="button" data-sort="none">原顺序</button>
+      </div>
+      <div class="raw-filter-modes" role="group" aria-label="筛选方式">
+        <button type="button" data-mode="values">按值筛选</button>
+        <button type="button" data-mode="contains">包含文字</button>
+      </div>
+      <input type="search" id="rawValueSearch" maxlength="500" autocomplete="off" autofocus>
+      <div class="raw-choice-summary"><span role="status"></span>
+        <button type="button" id="rawSelectShown">全选</button>
+        <button type="button" id="rawDeselect">清空</button>
+      </div>
+      <div id="rawValues"></div>
+      <div id="rawColumnError" role="alert" hidden></div>
+      <div class="raw-menu-footer">
+        <button type="button" id="rawClearColumn" ${filter?'':'disabled'}>清除此列筛选</button>
+        <button type="button" id="rawApplyFilter" class="export-button">确定</button>
+      </div>`;
+    const find=selector=>dialog.querySelector(selector);
+    const input=find('#rawValueSearch'),options=find('#rawValues'),summary=find('.raw-choice-summary');
+    const confirm=find('#rawApplyFilter'),error=find('#rawColumnError');
+    // Leave the value list visible on touch devices until the user taps the search field.
+    if(matchMedia('(pointer: coarse)').matches)input.removeAttribute('autofocus');
+    const terms={values:'',contains:filter?.contains||''};
+    let mode=filter?.contains?'contains':'values',shown=[],total=0,timer,revision=0;
+    function position(){
+      const anchor=button.getBoundingClientRect(),gap=6;
+      const {width,height}=dialog.getBoundingClientRect();
+      const left=Math.min(anchor.left,innerWidth-width-10);
+      const top=anchor.bottom+gap+height<=innerHeight?anchor.bottom+gap:
+        anchor.top-gap>=height?anchor.top-gap-height:innerHeight-height-10;
+      dialog.style.left=Math.max(10,left)+'px';
+      dialog.style.top=Math.max(10,top)+'px';
+    }
+    function close(){
+      clearTimeout(timer);
+      button.setAttribute('aria-expanded','false');
+      dialog.close();
+      dialog.remove();
+    }
+    function commit(filters,sort){
+      close();
+      state.rawFilters=filters;
+      state.rawSort=sort;
+      apply();
+    }
+    function updateSelection(){
+      const count=total>shown.length?`前 ${shown.length} / ${total} 项`:`${total} 项`;
+      summary.querySelector('span').textContent=`${count} · 已选 ${selected.size}`;
+      find('#rawSelectShown').textContent=total>shown.length?'选中所示':'全选';
+      find('#rawSelectShown').disabled=!shown.length;
+      find('#rawDeselect').disabled=!selected.size;
+      confirm.disabled=mode==='contains'?!input.value.trim():!selected.size&&!filter;
+    }
+    function renderValues(){
+      options.replaceChildren();
+      for(const value of shown){
+        const label=document.createElement('label'),box=document.createElement('input'),text=document.createElement('span');
+        box.type='checkbox';
+        box.checked=selected.has(value);
+        box.onchange=()=>{
+          if(box.checked)selected.add(value);else selected.delete(value);
+          updateSelection();
+        };
+        text.textContent=value===''?'（空白）':displayText(value);
+        text.title=text.textContent;
+        label.append(box,text);
+        options.append(label);
+      }
+      if(!shown.length)options.textContent='没有匹配项';
+      updateSelection();
+    }
+    function lookup(delay=0){
+      clearTimeout(timer);
+      const token=++revision;
+      error.hidden=true;
+      shown=[];total=0;
+      updateSelection();
+      if(mode==='contains')return;
+      options.textContent='加载中…';
+      timer=setTimeout(async()=>{
+        try{
+          const choices=await rawChoices(column,input.value);
+          if(!dialog.isConnected||token!==revision)return;
+          shown=choices.values;
+          total=choices.total;
+          renderValues();
+          options.scrollTop=0;
+        }catch(err){
+          if(dialog.isConnected&&token===revision)options.textContent=err.message;
+        }
+      },delay);
+    }
+    function changeMode(next){
+      mode=next;
+      for(const tab of dialog.querySelectorAll('[data-mode]'))tab.setAttribute('aria-pressed',String(tab.dataset.mode===mode));
+      summary.hidden=options.hidden=mode==='contains';
+      input.value=terms[mode];
+      input.placeholder=mode==='contains'?'输入要包含的文字':'搜索选项';
+      input.setAttribute('aria-label',input.placeholder);
+      lookup();
+      position();
+    }
+    const remaining=state.rawFilters.filter(item=>item.column!==column);
+    for(const sort of dialog.querySelectorAll('[data-sort]')){
+      const order=sort.dataset.sort;
+      sort.setAttribute('aria-pressed',String(order===direction));
+      sort.onclick=()=>commit(state.rawFilters,order==='none'?null:{column,direction:order});
+    }
+    for(const tab of dialog.querySelectorAll('[data-mode]'))tab.onclick=()=>{changeMode(tab.dataset.mode);input.focus()};
+    find('#rawSelectShown').onclick=()=>{shown.forEach(v=>selected.add(v));renderValues()};
+    find('#rawDeselect').onclick=()=>{selected.clear();renderValues()};
+    find('#rawClearColumn').onclick=()=>commit(remaining,state.rawSort);
+    input.oninput=()=>{terms[mode]=input.value;lookup(180)};
+    input.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing&&mode==='contains')confirm.click()};
+    confirm.onclick=()=>{
+      const rule=mode==='contains'?{column,contains:input.value.trim()}:{column,values:[...selected]};
+      const filters=mode==='values'&&!selected.size?remaining:[...remaining,rule];
+      if(JSON.stringify(filters).length>16384){
+        error.textContent='所选内容过长，请减少选项或按包含文字筛选';
+        error.hidden=false;
+        return;
+      }
+      commit(filters,state.rawSort);
+    };
+    find('[data-dismiss]').onclick=close;
+    dialog.oncancel=event=>{event.preventDefault();close()};
+    dialog.onclose=()=>{clearTimeout(timer);window.removeEventListener('resize',position);dialog.remove()};
+    dialog.onclick=event=>{
+      if(event.target!==dialog)return;
+      const r=dialog.getBoundingClientRect();
+      if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)close();
+    };
+    button.setAttribute('aria-expanded','true');
+    $('#page').append(dialog);
+    dialog.showModal();
+    window.addEventListener('resize',position);
+    changeMode(mode);
+  }
+  function showRawRules(header,apply){
+    const bar=$('#rawRules'),rules=$('#rawRuleList');
+    const {rawFilters,rawSort}=state;
+    bar.hidden=!rawFilters?.length&&!rawSort;
+    if(bar.hidden)return;
+    rules.replaceChildren();
+    function chip(column,detail,remove){
+      const item=document.createElement('button');
+      item.type='button';
+      item.textContent=rawColumnName(header,column)+' · '+detail;
+      item.title=item.textContent;
+      item.setAttribute('aria-label','移除 '+item.title);
+      item.onclick=()=>{remove();apply()};
+      rules.append(item);
+    }
+    if(rawSort)chip(rawSort.column,rawSort.direction==='asc'?'升序':'降序',()=>state.rawSort=null);
+    for(const filter of rawFilters){
+      const detail=filter.contains?`包含“${filter.contains}”`:filter.values.length===1?(filter.values[0]||'（空白）'):`已选 ${filter.values.length} 项`;
+      chip(filter.column,detail,()=>state.rawFilters=rawFilters.filter(item=>item!==filter));
+    }
+    $('#rawClearAll').onclick=()=>{resetRawColumns();apply()};
+  }
   async function loadRawRows(fileIndex,sheetIndex){
     const key=`${fileIndex}|${sheetIndex}`;
     if(rawRowsKey===key)return rawRowsCache;
     const b64=RAW_BLOCKS[key];
     return b64?((await decompressJson(b64)).rows||[]):[];
   }
-  function visibleRawRows(rows,query){const header=rows.length?[rows[0]]:[];return[...header,...filterRawRows(rows.slice(1),query)]}
   async function renderRaw(){
     const revision=++rawRenderRevision,fileIndex=state.rawFile,sheetIndex=state.rawSheet,file=DATA.raw_files[fileIndex]||DATA.raw_files[0],sheet=file?.sheets[sheetIndex]||file?.sheets[0];
     clearTimeout(rawSearchTimer);
-    if(DYNAMIC&&$('#rawSearch'))$('#rawSearch').disabled=true;
-    const query=state.rawQuery,offset=state.rawOffset;
+    // Don't apply the previous sheet's controls to the next sheet during a slow read.
+    document.querySelectorAll('.raw-actions,#rawRules,#rawTable,.raw-pagination').forEach(node=>node.inert=true);
     let rows,result;
     try{
-      if(DYNAMIC){result=pendingRawPage||await apiJson('raw',rawParams(fileIndex,sheetIndex,query,offset));pendingRawPage=null;rows=result.rows;}
+      if(DYNAMIC){result=pendingRawPage||await apiJson('raw',rawParams());pendingRawPage=null;rows=result.rows;}
       else rows=await loadRawRows(fileIndex,sheetIndex);
     }catch(error){
       if(revision!==rawRenderRevision||state.module!=='raw'||fileIndex!==state.rawFile||sheetIndex!==state.rawSheet)return;
+      exitRawFullscreen();
       $('#page').innerHTML=`<div class="empty-page" role="alert"><p>${esc(error.message)}</p><button type="button" data-raw-retry>重新加载底表</button></div>`;
       $('[data-raw-retry]').onclick=()=>renderRaw();return;
     }
@@ -1702,12 +1991,72 @@
     // read must not replace the current page's cache after its revision check.
     rawRowsCache=rows;rawRowsKey=`${fileIndex}|${sheetIndex}`;
     let visibleRows=DYNAMIC?rows:visibleRawRows(rows,state.rawQuery);
-    $("#page").innerHTML=`<div class="raw-layout"><label class="raw-file-picker"><span>选择底表文件</span><select id="rawFile" aria-label="选择底表文件">${DATA.raw_files.map((item,index)=>`<option value="${index}"${index===state.rawFile?" selected":""}>${esc(item.name)}</option>`).join("")}</select></label><aside class="file-list">${DATA.raw_files.map((item,index)=>`<button data-file="${index}" class="${index===state.rawFile?"active":""}" title="${esc(item.name)}">${esc(item.name)}</button>`).join("")}</aside><section class="raw-main"><div class="raw-toolbar"><div class="raw-title"><strong>${esc(file?.name||"")}</strong><small>${sheet?.total_rows||0} 行 × ${sheet?.total_cols||0} 列 · <span id="rawMatchCount" role="status" aria-live="polite">${DYNAMIC?result.total:Math.max(visibleRows.length-1,0)} 条数据（不含表头）</span> · 横向滚动查看其余列</small></div><label><span>Sheet</span><select id="rawSheet">${(file?.sheets||[]).map((item,index)=>`<option value="${index}">${esc(item.name)}</option>`).join("")}</select></label><div class="raw-search-group"><label><span>表内搜索</span><input id="rawSearch" type="search" value="${esc(state.rawQuery)}" placeholder="在当前 Sheet 中搜索" aria-controls="rawTable" aria-describedby="rawMatchCount"></label><button type="button" id="clearRawSearch" ${state.rawQuery?"":"disabled"}>清空搜索</button></div><div class="raw-freeze-controls" role="group" aria-label="锁窗格"><label class="raw-freeze-toggle"><input id="rawFreezeRow" type="checkbox" ${state.rawFreezeRow?"checked":""}><span>锁定首行</span></label><label class="raw-freeze-toggle" title="只锁定第一列；与锁定标题列互斥"><input id="rawFreezeFirstColumn" type="checkbox" ${state.rawFreezeFirstColumn?"checked":""}><span>锁定首列</span></label><label class="raw-freeze-toggle" title="自动锁定左侧连续的文字标题列；与锁定首列互斥"><input id="rawFreezeColumn" type="checkbox" ${state.rawFreezeColumn?"checked":""}><span>锁定标题列</span></label></div><button class="export-button" id="exportRaw">导出当前数据</button><button type="button" class="export-button secondary" id="exportRawWorkbook" ${file?.workbook_key?'':'disabled'} title="${file?.workbook_key?'导出该文件的全部 Sheet，保留原文件格式，不受搜索影响':'原始 Excel 文件不可用，请重新生成看板'}">导出整个 Excel</button></div><div class="raw-table ${state.rawFreezeRow?"freeze-row":""} ${state.rawFreezeColumn||state.rawFreezeFirstColumn?"freeze-column":""}" id="rawTable">${renderRawTable(visibleRows)}</div>${DYNAMIC?`<nav class="raw-pagination" aria-label="底表分页"><button type="button" id="rawPrevious">上一页</button><span id="rawPageInfo" role="status"></span><button type="button" id="rawNext">下一页</button></nav>`:""}<div class="raw-empty" id="rawEmpty" ${visibleRows.length>1?"hidden":""}><strong>没有匹配的数据</strong><p>请尝试其他关键词，或清空搜索查看当前 Sheet。</p></div></section></div>`;
-    document.querySelectorAll("[data-file]").forEach(button=>button.onclick=async()=>{state.rawFile=Number(button.dataset.file);state.rawSheet=0;state.rawQuery="";state.rawOffset=0;await renderRaw();syncUrl('push')});
-    $("#rawFile").onchange=async event=>{state.rawFile=Number(event.target.value);state.rawSheet=0;state.rawQuery="";state.rawOffset=0;await renderRaw();syncUrl('push')};
-    $("#rawSheet").value=state.rawSheet;$("#rawSheet").onchange=async event=>{state.rawSheet=Number(event.target.value);state.rawQuery="";state.rawOffset=0;await renderRaw();syncUrl('push')};
+    $("#page").innerHTML=`<div class="raw-layout">
+      <aside class="file-list">${DATA.raw_files.map((item,index)=>`<button data-file="${index}" class="${index===state.rawFile?"active":""}" title="${esc(item.name)}">${esc(item.name)}</button>`).join("")}</aside>
+      <section class="raw-main">
+        <div class="raw-toolbar">
+          <div class="raw-title">
+            <strong>${esc(file?.name||"")}</strong>
+            <label class="raw-file-picker"><span class="sr-only">选择底表文件</span>
+              <select id="rawFile" aria-label="选择底表文件">${DATA.raw_files.map((item,index)=>`<option value="${index}"${index===state.rawFile?" selected":""}>${esc(item.name)}</option>`).join("")}</select>
+            </label>
+            <small>${sheet?.total_rows||0} 行 × ${sheet?.total_cols||0} 列 · <span id="rawMatchCount" role="status" aria-live="polite">${DYNAMIC?result.total:Math.max(visibleRows.length-1,0)} 条数据（不含表头）</span></small>
+          </div>
+          <label class="raw-sheet-picker"><span>Sheet</span><select id="rawSheet">${(file?.sheets||[]).map((item,index)=>`<option value="${index}">${esc(item.name)}</option>`).join("")}</select></label>
+          <button type="button" class="export-button secondary" id="rawFullscreen" aria-pressed="${rawFullscreen}">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4a1 1 0 0 1 1-1h5m6 0h5a1 1 0 0 1 1 1v5m0 6v5a1 1 0 0 1-1 1h-5m-6 0H4a1 1 0 0 1-1-1v-5"/></svg><span>${rawFullscreen?'退出全屏':'全屏'}</span>
+          </button>
+          <div class="raw-actions">
+            <div class="raw-search-group">
+              <label><span class="sr-only">表内搜索</span><input id="rawSearch" type="search" maxlength="500" value="${esc(state.rawQuery)}" placeholder="在当前 Sheet 中搜索" aria-controls="rawTable" aria-describedby="rawMatchCount"></label>
+              <button type="button" id="clearRawSearch" ${state.rawQuery?"":"disabled"}>清空搜索</button>
+            </div>
+            <div class="raw-freeze-controls" role="group" aria-label="锁窗格">
+              <label class="raw-freeze-toggle"><input id="rawFreezeRow" type="checkbox" ${state.rawFreezeRow?"checked":""}><span>锁定首行</span></label>
+              <label class="raw-freeze-toggle" title="只锁定第一列；与锁定标题列互斥"><input id="rawFreezeFirstColumn" type="checkbox" ${state.rawFreezeFirstColumn?"checked":""}><span>锁定首列</span></label>
+              <label class="raw-freeze-toggle" title="自动锁定左侧连续的文字标题列；与锁定首列互斥"><input id="rawFreezeColumn" type="checkbox" ${state.rawFreezeColumn?"checked":""}><span>锁定标题列</span></label>
+            </div>
+            <div class="raw-exports">
+              <button class="export-button" id="exportRaw">导出当前数据</button>
+              <button type="button" class="export-button secondary" id="exportRawWorkbook" ${file?.workbook_key?'':'disabled'} title="${file?.workbook_key?'导出该文件的全部 Sheet，保留原文件格式，不受筛选和排序影响':'原始 Excel 文件不可用，请重新生成看板'}">导出整个 Excel</button>
+            </div>
+          </div>
+          <div id="rawRules" hidden><div id="rawRuleList"></div><button type="button" id="rawClearAll">清除筛选和排序</button></div>
+        </div>
+        <div class="raw-table ${state.rawFreezeRow?"freeze-row":""} ${state.rawFreezeColumn||state.rawFreezeFirstColumn?"freeze-column":""}" id="rawTable">${renderRawTable(visibleRows,state,sheet?.total_cols)}</div>
+        <div class="raw-empty" id="rawEmpty" ${visibleRows.length>1?"hidden":""}>没有匹配的数据</div>
+        ${DYNAMIC?`<nav class="raw-pagination" aria-label="底表分页"><button type="button" id="rawPrevious">上一页</button><span id="rawPageInfo" role="status"></span><button type="button" id="rawNext">下一页</button></nav>`:""}
+      </section>
+    </div>`;
+    async function selectSheet(file,sheet){
+      state.rawFile=file;state.rawSheet=sheet;state.rawQuery='';
+      resetRawColumns();
+      await renderRaw();
+      syncUrl('push');
+    }
+    document.querySelectorAll("[data-file]").forEach(button=>button.onclick=()=>selectSheet(Number(button.dataset.file),0));
+    $("#rawFile").onchange=event=>selectSheet(Number(event.target.value),0);
+    $("#rawSheet").value=state.rawSheet;
+    $("#rawSheet").onchange=event=>selectSheet(state.rawFile,Number(event.target.value));
+    $('#rawFullscreen').onclick=toggleRawFullscreen;
     applyRawFrozenColumns(visibleRows);
     const rawRoot=$('#rawTable');
+    function applyColumns(){
+      showRawRules(rows[0],applyColumns);
+      search(false);
+    }
+    showRawRules(rows[0],applyColumns);
+    rawRoot.onclick=event=>{
+      const button=event.target.closest('[data-raw-column]');
+      if(!button)return;
+      if(DYNAMIC&&!result.column_controls){showToast('订单服务需要重启后才能按列筛选和排序');return;}
+      openRawColumn(button,rows[0],applyColumns);
+    };
+    if(typeof ResizeObserver!=='undefined'){
+      rawResizeObserver?.disconnect();
+      rawResizeObserver=new ResizeObserver(()=>applyRawFrozenColumns(visibleRows));
+      rawResizeObserver.observe(rawRoot);
+    }
     function pagination(){
       if(!DYNAMIC)return;
       $('#rawPrevious').disabled=state.rawOffset<=0;
@@ -1717,7 +2066,7 @@
     let searchRevision=0;
     function updateRawSearch(){
       const filtered=visibleRawRows(rows,state.rawQuery);visibleRows=filtered;
-      $('#rawTable').innerHTML=renderRawTable(filtered);$('#rawMatchCount').textContent=`${Math.max(filtered.length-1,0)} 条数据（不含表头）`;
+      rawRoot.innerHTML=renderRawTable(filtered,state,sheet?.total_cols);rawRoot.scrollTop=0;$('#rawMatchCount').textContent=`${Math.max(filtered.length-1,0)} 条数据（不含表头）`;
       $('#rawEmpty').hidden=filtered.length>1;$('#clearRawSearch').disabled=!state.rawQuery;applyRawFrozenColumns(filtered);
     }
     async function fetchRawPage(revision){
@@ -1726,10 +2075,10 @@
       if(!current())return;
       rawRoot.setAttribute('aria-busy','true');$('#exportRaw').disabled=true;$('#rawPrevious').disabled=true;$('#rawNext').disabled=true;
       try{
-        const next=await apiJson('raw',rawParams(fileIndex,sheetIndex,query,offset));
+        const next=await apiJson('raw',rawParams());
         if(!current()||query!==state.rawQuery||offset!==state.rawOffset)return;
         result=next;rows=next.rows;visibleRows=rows;rawRowsCache=rows;$('#exportRaw').disabled=false;
-        rawRoot.innerHTML=renderRawTable(rows);rawRoot.scrollTop=0;
+        rawRoot.innerHTML=renderRawTable(rows,state,sheet?.total_cols);rawRoot.scrollTop=0;
         $('#rawMatchCount').textContent=`${next.total} 条数据（不含表头）`;$('#rawEmpty').hidden=next.total>0;
         $('#rawSearchError')?.remove();applyRawFrozenColumns(rows);pagination();syncUrl('replace');
       }catch(error){
@@ -1743,6 +2092,7 @@
       state.rawOffset=0;$('#clearRawSearch').disabled=!state.rawQuery;syncUrl('replace');
       if(!DYNAMIC){updateRawSearch();return;}
       $('#exportRaw').disabled=true;
+      $('#rawPrevious').disabled=$('#rawNext').disabled=true;
       const revision=++searchRevision;clearTimeout(rawSearchTimer);
       rawSearchTimer=setTimeout(()=>fetchRawPage(revision),debounce?220:0);
     }
@@ -1754,8 +2104,8 @@
       $('#rawNext').onclick=()=>{state.rawOffset+=rawPageLimit;fetchRawPage(++searchRevision)};
     }
     $("#rawFreezeRow").onchange=event=>{state.rawFreezeRow=event.target.checked;$("#rawTable").classList.toggle("freeze-row",state.rawFreezeRow)};
-    $("#rawFreezeColumn").onchange=event=>{state.rawFreezeColumn=event.target.checked;if(state.rawFreezeColumn)state.rawFreezeFirstColumn=false;$("#rawFreezeFirstColumn").checked=state.rawFreezeFirstColumn;applyRawFrozenColumns(DYNAMIC?visibleRows:visibleRawRows(rows,state.rawQuery))};
-    $("#rawFreezeFirstColumn").onchange=event=>{state.rawFreezeFirstColumn=event.target.checked;if(state.rawFreezeFirstColumn)state.rawFreezeColumn=false;$("#rawFreezeColumn").checked=state.rawFreezeColumn;applyRawFrozenColumns(DYNAMIC?visibleRows:visibleRawRows(rows,state.rawQuery))};
+    $("#rawFreezeColumn").onchange=event=>{state.rawFreezeColumn=event.target.checked;if(state.rawFreezeColumn)state.rawFreezeFirstColumn=false;$("#rawFreezeFirstColumn").checked=state.rawFreezeFirstColumn;applyRawFrozenColumns(visibleRows)};
+    $("#rawFreezeFirstColumn").onchange=event=>{state.rawFreezeFirstColumn=event.target.checked;if(state.rawFreezeFirstColumn)state.rawFreezeColumn=false;$("#rawFreezeColumn").checked=state.rawFreezeColumn;applyRawFrozenColumns(visibleRows)};
     $("#exportRaw").onclick=event=>exportRaw(file,sheet,event?.currentTarget);
     $("#exportRawWorkbook").onclick=event=>exportRawWorkbook(file,event.currentTarget);
   }
@@ -1794,7 +2144,29 @@
       }
     });
   }
-  function renderRawTable(rows){const width=rawTableWidth(rows);return `<table class="data-table"><tbody>${rows.map((row,index)=>`<tr>${Array.from({length:width},(_,col)=>{const cell=row[col]??"";const title=String(cell)!==""?` title="${esc(cell)}"`:"";const cls=index>0&&rawCellIsData(cell)?' class="num"':"";return `<${index===0?"th":"td"} data-raw-col="${col}"${cls}${title}>${fmt(cell)}</${index===0?"th":"td"}>`}).join("")}</tr>`).join("")}</tbody></table>`}
+  function renderRawTable(rows,{rawFilters=[],rawSort=null}={},totalCols=0){
+    const width=Math.max(totalCols,rawTableWidth(rows));
+    const filters=new Set(rawFilters.map(item=>item.column));
+    function heading(cell,col,title){
+      const sort=rawSort?.column===col?rawSort.direction:null;
+      const filtered=filters.has(col);
+      const name=String(cell).trim()||`第 ${col+1} 列`;
+      const label=`${name}，第 ${col+1} 列，${filtered?'已筛选，':''}筛选和排序`;
+      const arrow=sort==='asc'?'↑':sort==='desc'?'↓':'';
+      const icon=filtered?'M3 5h18l-7 8v5l-4 2v-7z':'M6 9l6 6 6-6';
+      return `<th scope="col" data-raw-col="${col}"${title}${sort?` aria-sort="${sort==='asc'?'ascending':'descending'}"`:''}>
+        <button type="button" data-raw-column="${col}" aria-label="${esc(label)}" aria-haspopup="dialog" aria-expanded="false" class="raw-heading${filtered||sort?' is-active':''}">
+          <span>${esc(name)}</span>${arrow}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg>
+        </button></th>`;
+    }
+    return `<table class="data-table"><tbody>${rows.map((row,index)=>`<tr>${Array.from({length:width},(_,col)=>{
+      const cell=row[col]??"";
+      const title=String(cell)!==""?` title="${esc(cell)}"`:"";
+      if(index===0)return heading(cell,col,title);
+      const cls=rawCellIsData(cell)?' class="num"':"";
+      return `<td data-raw-col="${col}"${cls}${title}>${fmt(cell)}</td>`;
+    }).join("")}</tr>`).join("")}</tbody></table>`;
+  }
   async function exportRaw(file,sheet,button){
     if(DYNAMIC){
       button.disabled=true;
@@ -1844,7 +2216,7 @@
   async function jumpToSource(source){
     if(!source){showToast("当前看板没有独立来源");return}
     const fileIndex=DATA.raw_files.findIndex(item=>item.name===source.file);if(fileIndex<0){showToast("未找到对应底表文件");return}
-    const sheetIndex=DATA.raw_files[fileIndex].sheets.findIndex(item=>item.name===source.sheet||item.source_sheet===source.sheet);state.module="raw";state.rawFile=fileIndex;state.rawSheet=Math.max(sheetIndex,0);state.rawQuery="";state.rawOffset=0;await renderAll();syncUrl("push");$("#rawSearch")?.focus({preventScroll:true});$("#page")?.scrollTo({top:0,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});showToast(`已定位到 ${source.sheet}；浏览器后退可返回分析`)
+    const sheetIndex=DATA.raw_files[fileIndex].sheets.findIndex(item=>item.name===source.sheet||item.source_sheet===source.sheet);state.module="raw";state.rawFile=fileIndex;state.rawSheet=Math.max(sheetIndex,0);state.rawQuery="";resetRawColumns();await renderAll();syncUrl("push");$("#rawSearch")?.focus({preventScroll:true});$("#page")?.scrollTo({top:0,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});showToast(`已定位到 ${source.sheet}；浏览器后退可返回分析`)
   }
   function showToast(message){const node=$("#toast");if(!node)return;node.textContent=message;node.classList.add("show");clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>node.classList.remove("show"),4000)}
   let syncBusy=false, interactionRevision=0, lastInteraction=0;
@@ -1852,7 +2224,7 @@
   const dashboardFrame=DYNAMIC && window.frameElement;
   const dashboardVisible=()=>!document.hidden && !dashboardFrame?.hidden;
   function syncBlocked(){
-    return !dashboardVisible()||$('#trendAnnotationEditor')?.open||$('#page')?.getAttribute('aria-busy')==='true'
+    return !dashboardVisible()||$('#rawColumnMenu')?.open||$('#trendAnnotationEditor')?.open||$('#page')?.getAttribute('aria-busy')==='true'
       ||Boolean(document.activeElement?.matches('input,textarea')&&performance.now()-lastInteraction<1500);
   }
   function setSyncStatus(message){
@@ -1899,9 +2271,20 @@
       const fileName=DATA.raw_files[state.rawFile]?.name,sheetName=DATA.raw_files[state.rawFile]?.sheets[state.rawSheet]?.name;
       nextState.rawFile=Math.max(0,catalog.raw_files.findIndex(item=>item.name===fileName));
       nextState.rawSheet=Math.max(0,catalog.raw_files[nextState.rawFile]?.sheets.findIndex(item=>item.name===sheetName)??0);
+      const nextFile=catalog.raw_files[nextState.rawFile],nextSheet=nextFile?.sheets[nextState.rawSheet];
+      if(nextFile?.name!==fileName||nextSheet?.name!==sheetName){
+        resetRawColumns(nextState);
+        nextState.rawQuery='';
+      }
       let board,raw;
       if(nextState.module==='raw'){
-        const params={dataset:catalog.dataset_id,file:nextState.rawFile,sheet:nextState.rawSheet,q:nextState.rawQuery,offset:nextState.rawOffset,limit:rawPageLimit};
+        // Do not silently reuse a filter on a different column after a schema change.
+        const columns=[...nextState.rawFilters,nextState.rawSort].filter(Boolean);
+        if(columns.length){
+          const probe=await apiJson('raw',{dataset:catalog.dataset_id,file:nextState.rawFile,sheet:nextState.rawSheet,limit:1});
+          if(columns.some(({column})=>column>=nextSheet?.total_cols||probe.rows[0]?.[column]!==rawRowsCache[0]?.[column]))resetRawColumns(nextState);
+        }
+        const params={dataset:catalog.dataset_id,...rawParams(nextState)};
         raw=await apiJson('raw',params);
         if(params.offset>=raw.total&&params.offset>0){nextState.rawOffset=Math.max(0,Math.ceil(raw.total/rawPageLimit)-1)*rawPageLimit;raw=await apiJson('raw',{...params,offset:nextState.rawOffset});}
       }else{

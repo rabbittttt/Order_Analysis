@@ -168,6 +168,70 @@ class OrderDashboardServerTests(unittest.TestCase):
         self.assertEqual(empty["rows"], [["车型", "数量"]])
         self.assertEqual(empty["total"], 0)
 
+    def test_raw_filters_sort_before_pagination_and_export_the_same_rows(self):
+        header = ["渠道", "版本", "地区", "数量"]
+        source = [[("门店", "线上", "其他")[i % 3], "MAX" if i % 4 else "Pro",
+                   "上海" if i % 5 else "南京", i] for i in range(600)]
+        expected = [row for row in reversed(source) if row[0] != "其他" and row[1] == "MAX" and row[2] == "上海"]
+        self.assertGreater(len(expected), 200)
+        cached = [header, *source]
+        params = {"dataset": "first", "q": " 上海 ", "filters": json.dumps([
+            {"column": 0, "values": ["门店", "线上"]}, {"column": 1, "contains": " maX "},
+        ]), "sort": 3, "direction": "desc", "offset": 200, "limit": 20}
+        with patch.object(SnapshotStore, "rows", return_value=cached):
+            page = self.client.get("/api/raw", params=params).json()
+            self.assertEqual(page["total"], len(expected))
+            self.assertEqual(page["rows"], [header, *expected[200:220]])
+            response = self.client.get("/api/export/csv", params=params)
+            result = list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"))))
+            self.assertEqual(result, [header] + [list(map(str, row)) for row in expected])
+            self.assertEqual(cached, [header, *source])
+            self.assertEqual(self.client.get("/api/workbook", params=params).content, b"first-workbook")
+
+    def test_raw_sort_display_values_is_stable_and_keeps_blanks_last(self):
+        values = [None, "1,100.00", "50%", "1.5%", "0.50", "-2", 0,
+                  "2026-10-01", "26/2/1", "2026年2月1日 09:01", "b", "A", "a", ""]
+        header = ["序号", "混合列"]
+        rows = [header] + [[i, text] for i, text in enumerate(values)] + [[14]]
+        with patch.object(SnapshotStore, "rows", return_value=rows):
+            for direction, expected in [
+                ("asc", [5, 6, 3, 2, 4, 1, 8, 9, 7, 11, 12, 10, 0, 13, 14]),
+                ("desc", [10, 11, 12, 7, 9, 8, 1, 2, 4, 3, 6, 5, 0, 13, 14]),
+            ]:
+                params = {"dataset": "first", "sort": 1, "direction": direction}
+                page = self.client.get("/api/raw", params=params).json()
+                self.assertEqual(page["rows"], [header] + [rows[i + 1] for i in expected])
+            params = {"dataset": "first", "filters": json.dumps([{"column": 1, "values": ["", "0"]}])}
+            page = self.client.get("/api/raw", params=params).json()
+            self.assertEqual(page["rows"], [header, [0, None], [6, 0], [13, ""], [14]])
+
+    def test_raw_column_options_ignore_self_and_search_all_matching_values(self):
+        rows = [["地区", "车型"], ["上海", "M9"], ["上海", "M9"], ["上海", None], ["北京", "M8"]]
+        rows.extend([["上海", f"M{i}"] for i in range(100, 315)])
+        rules = [{"column": 0, "values": ["上海"]}, {"column": 1, "values": ["M9"]}]
+        params = {"dataset": "first", "filters": json.dumps(rules), "facet": 1, "sort": 1, "offset": 2}
+        with patch.object(SnapshotStore, "rows", return_value=rows):
+            options = self.client.get("/api/raw", params=params).json()
+            self.assertEqual(options["total"], 217)
+            self.assertEqual(options["values"], ["M9", ""] + [f"M{i}" for i in range(100, 298)])
+            params.update(term=" m31 ", q="4")
+            self.assertEqual(self.client.get("/api/raw", params=params).json(), {"values": ["M314"], "total": 1})
+
+    def test_invalid_raw_column_rules_are_rejected_before_csv_streaming(self):
+        invalid = [{"sort": -1}, {"sort": 2}, {"direction": "other"}, {"filters": "not-json"}]
+        invalid.extend({"filters": json.dumps(rule)} for rule in [
+            {}, [None], [{"column": 3, "values": ["x"]}], [{"column": 1, "values": [123]}],
+            [{"column": 0, "values": []}], [{"column": 0, "contains": " "}],
+            [{"column": False, "contains": "a"}], [{"column": 0, "values": ["x"], "contains": "x"}],
+            [{"column": 1, "contains": "x"}, {"column": 1, "values": ["a"]}],
+        ])
+        for route in ("/api/raw", "/api/export/csv"):
+            for params in invalid:
+                with self.subTest(route=route, params=params):
+                    response = self.client.get(route, params={"dataset": "first", **params})
+                    self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.client.get("/api/raw", params={"dataset": "first", "facet": 2}).status_code, 422)
+
     def test_raw_unfiltered_pages_use_row_offsets(self):
         header = [["车型", "数量"]]
         with patch("core.server.matching_rows", side_effect=AssertionError("unfiltered page scanned rows")):

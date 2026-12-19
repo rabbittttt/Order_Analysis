@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import zlib
@@ -14,7 +15,7 @@ from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
-from typing import Any, Iterator, Sequence
+from typing import Any, Iterator, Literal, Sequence
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -141,15 +142,109 @@ def cell_text(value: Any) -> str:
     return str(value)
 
 
-def matching_rows(rows: list[list[Any]], query: str) -> Iterator[list[Any]]:
+ColumnFilters = dict[int, str | frozenset[str]]
+_RAW_NUMBER = re.compile(r"[+-]?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?%?")
+_RAW_DATE = re.compile(
+    r"([0-9]{4}|[0-9]{2})[-/.年]([0-9]{1,2})(?:[-/.月]([0-9]{1,2})日?)?"
+    r"(?:[ T]([0-9]{1,2}):([0-9]{1,2})(?::([0-9]{1,2}))?)?"
+)
+
+
+def parse_column_filters(rows, filters: str | None, sort: int | None, facet: int | None = None) -> ColumnFilters:
+    """Validate before streaming a CSV and preserve direct slicing for unfiltered pages."""
+    if filters is None and sort is None and facet is None:
+        return {}
+    width = max(map(len, rows), default=0)
+    if any(column is not None and not 0 <= column < width for column in (sort, facet)):
+        raise HTTPException(422, "底表列号超出范围")
+    try:
+        rules = json.loads(filters) if filters is not None else []
+    except (ValueError, RecursionError):
+        raise HTTPException(422, "底表筛选格式无效") from None
+    if not isinstance(rules, list):
+        raise HTTPException(422, "底表筛选应为数组")
+    result = {}
+    for rule in rules:
+        column = rule.get("column") if isinstance(rule, dict) else None
+        if type(column) is not int or not 0 <= column < width or column in result:
+            raise HTTPException(422, "底表筛选列号无效或重复")
+        if rule.keys() == {"column", "values"}:
+            values = rule["values"]
+            if not isinstance(values, list) or not values or not all(isinstance(v, str) for v in values):
+                raise HTTPException(422, "请选择筛选值")
+            result[column] = frozenset(values)
+        elif rule.keys() == {"column", "contains"}:
+            text = rule["contains"]
+            if not isinstance(text, str) or not text.strip() or len(text) > 500:
+                raise HTTPException(422, "筛选文字应为 1 至 500 个字符")
+            result[column] = text.strip().lower()
+        else:
+            raise HTTPException(422, "底表筛选条件无效")
+    if facet is not None:
+        # Reopening a column must offer the alternatives allowed by the OTHER filters.
+        result.pop(facet, None)
+    return result
+
+
+def column_text(row, column):
+    return cell_text(row[column]) if column < len(row) else ""
+
+
+def matches_columns(row, filters: ColumnFilters) -> bool:
+    for column, condition in filters.items():
+        text = column_text(row, column)
+        if isinstance(condition, str):
+            if condition not in text.lower():
+                return False
+        elif text not in condition:
+            return False
+    return True
+
+
+def raw_sort_key(value: str, descending: bool) -> tuple:
+    """Sort the published Excel display text without modifying it. Blanks always go last."""
+    text = value.strip()
+    if not text:
+        return (-1 if descending else 3,)
+    if _RAW_NUMBER.fullmatch(text):
+        number = float(text.removesuffix("%").replace(",", ""))
+        if math.isfinite(number):
+            return (0, number / 100 if text.endswith("%") else number)
+    date = _RAW_DATE.fullmatch(text)
+    if date:
+        year, month, day, hour, minute, second = date.groups()
+        year = int(year)
+        return (1, year + 2000 if year < 100 else year, int(month), int(day or 1),
+                int(hour or 0), int(minute or 0), int(second or 0))
+    return (2, text.lower().encode("utf-16-be"))  # Same lexical comparison as JavaScript.
+
+
+def matching_rows(rows: list[list[Any]], query: str, filters: ColumnFilters | None = None,
+                  sort: int | None = None, direction: str = "asc") -> Iterator[list[Any]]:
     keyword = query.strip().lower()
     data_rows = islice(rows, 1, None)
-    if not keyword:
-        yield from data_rows
-        return
-    for row in data_rows:
-        if any(keyword in cell_text(value).lower() for value in row):
-            yield row
+    if filters:
+        data_rows = (row for row in data_rows if matches_columns(row, filters))
+    if keyword:
+        data_rows = (row for row in data_rows if any(keyword in cell_text(value).lower() for value in row))
+    if sort is None:
+        return data_rows
+    descending = direction == "desc"
+    return iter(sorted(data_rows, key=lambda row: raw_sort_key(column_text(row, sort), descending),
+                       reverse=descending))
+
+
+def facet_values(rows, column, term):
+    keyword = term.strip().lower()
+    seen, values = set(), []
+    for row in rows:
+        value = column_text(row, column)
+        if value in seen or (keyword and keyword not in value.lower()):
+            continue
+        seen.add(value)
+        if len(values) < 200:
+            values.append(value)
+    return {"values": values, "total": len(seen)}
 
 
 def safe_filename(value: str) -> str:
@@ -160,20 +255,19 @@ def csv_cell(value: Any) -> str:
     text = cell_text(value)
     if isinstance(value, str):
         trimmed = text.replace("\ufeff", " ").strip()
-        if trimmed.startswith(("=", "+", "-", "@")) and not re.fullmatch(
-            r"[+-](?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?%?", trimmed
-        ):
+        if trimmed.startswith(("=", "+", "-", "@")) and not _RAW_NUMBER.fullmatch(trimmed):
             return "'" + text
     return text
 
 
-def csv_chunks(rows: list[list[Any]], query: str) -> Iterator[bytes]:
+def csv_chunks(rows: list[list[Any]], query: str, filters: ColumnFilters | None = None,
+               sort: int | None = None, direction: str = "asc") -> Iterator[bytes]:
     yield b"\xef\xbb\xbf"
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer, lineterminator="\r\n")
     if rows:
         writer.writerow([csv_cell(value) for value in rows[0]])
-    for index, row in enumerate(matching_rows(rows, query), start=1):
+    for index, row in enumerate(matching_rows(rows, query, filters, sort, direction), start=1):
         writer.writerow([csv_cell(value) for value in row])
         if index % 200 == 0:
             yield buffer.getvalue().encode("utf-8")
@@ -395,14 +489,22 @@ def create_app(
         file: int = Query(default=0, ge=0),
         sheet: int = Query(default=0, ge=0),
         q: str = Query(default="", max_length=500),
+        filters: str | None = Query(default=None, max_length=16384),
+        sort: int | None = Query(default=None, ge=0),
+        direction: Literal["asc", "desc"] = "asc",
+        facet: int | None = Query(default=None, ge=0),
+        term: str = Query(default="", max_length=500),
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=200, ge=1, le=500),
     ):
         rows = store.rows(dataset, file, sheet)
-        if q.strip():
+        rules = parse_column_filters(rows, filters, sort, facet)
+        if facet is not None:
+            return facet_values(matching_rows(rows, q, rules), facet, term)
+        if q.strip() or rules or sort is not None:
             page_rows, total = [], 0
             end = offset + limit
-            for row in matching_rows(rows, q):
+            for row in matching_rows(rows, q, rules, sort, direction):
                 if offset <= total < end:
                     page_rows.append(row)
                 total += 1
@@ -411,6 +513,7 @@ def create_app(
             start = offset + 1  # The header is returned separately on every page.
             page_rows = rows[start:start + limit]
         return {
+            "column_controls": True,
             "rows": rows[:1] + page_rows,
             "total": total,
             "offset": offset,
@@ -424,8 +527,13 @@ def create_app(
         file: int = Query(default=0, ge=0),
         sheet: int = Query(default=0, ge=0),
         q: str = Query(default="", max_length=500),
+        filters: str | None = Query(default=None, max_length=16384),
+        sort: int | None = Query(default=None, ge=0),
+        direction: Literal["asc", "desc"] = "asc",
     ):
         source = store.raw_file(dataset, file)
+        rows = store.rows(dataset, file, sheet)
+        rules = parse_column_filters(rows, filters, sort)
         selected_sheet = store.raw_sheet(dataset, file, sheet)
         name = Path(source.get("name") or "底表.xlsx").stem + "_" + (selected_sheet.get("name") or "Sheet") + ".csv"
         headers = {
@@ -433,7 +541,7 @@ def create_app(
             "Cache-Control": "no-store",
         }
         return StreamingResponse(
-            csv_chunks(store.rows(dataset, file, sheet), q),
+            csv_chunks(rows, q, rules, sort, direction),
             media_type="text/csv; charset=utf-8",
             headers=headers,
         )

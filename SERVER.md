@@ -78,6 +78,10 @@ HTTP 仅公开页面、资源和业务接口，不挂载整个数据目录。看
 
 接口均在应用前缀内：`api/catalog`、`api/dashboard`、`api/raw`、`api/export/csv`、`api/workbook`、`api/annotations`、`api/sync`。健康检查为 `health`，含 `application=order-dashboard` 和数据批次。允许 iframe 嵌入，页面与接口支持 HEAD。
 
+底表查询 `api/raw` 和导出 `api/export/csv` 共用搜索条件 `q`、列筛选 `filters`、排序列 `sort` 和方向 `direction=asc|desc`。列号从 0 开始。`filters` 是 JSON 数组，例如 `[{"column":0,"values":["问界","智界"]},{"column":2,"contains":"Max"}]`。先筛选和排序，查询再分页，CSV 返回全部匹配行。
+
+`api/raw` 加 `facet` 列号和可选的 `term` 可查该列候选值。保留其他列和全表搜索条件，返回去重后的前 200 项及匹配总数。
+
 ## 门户与正式发布
 
 门户公共入口保持 `/orderiq/`，代理转发到独立订单服务，并剥除该前缀。页面资源、请求及下载使用相对路径，不抢占站点根 `/api/`。反代须保留公共 Host/Origin；服务使用 `--allowed-host` 显式允许门户域名。默认允许 localhost 和 127.0.0.1。HTTPS 反代同时显式设置 `--allowed-origin https://<门户域名>`，不要信任客户端传入的代理身份头。本地服务没有 Windows 身份认证。
