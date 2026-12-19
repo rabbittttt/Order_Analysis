@@ -1,4 +1,4 @@
-"""Locate shared Excel inputs without mixing them with a project's old copies."""
+"""Resolve live order inputs or consume an immutable worker snapshot."""
 
 from __future__ import annotations
 
@@ -24,10 +24,14 @@ def is_input_workbook(filename: str) -> bool:
     return "销量数据汇总" not in name or name == SALES_SUMMARY.casefold()
 
 
-def order_workbooks(directory: Path) -> list[Path]:
+def order_workbooks(directory: Path, *, frozen: bool = False) -> list[Path]:
+    """Select once for live inputs. Worker snapshots are already resolved."""
+    from .order_source import ORDER_FILES, resolve_files
+
+    paths = directory.iterdir() if frozen else resolve_files(directory, required=ORDER_FILES)
     workbooks = []
     summary = None
-    for path in directory.iterdir():
+    for path in paths:
         if not is_input_workbook(path.name):
             continue
         if path.name.casefold() == SALES_SUMMARY.casefold():
@@ -37,12 +41,22 @@ def order_workbooks(directory: Path) -> list[Path]:
             workbooks.append(path)
     if summary is not None:
         workbooks.append(summary)
+    if not workbooks and not directory.is_dir():
+        raise FileNotFoundError(f"订单输入目录不存在: {directory}")
     return sorted(workbooks, key=lambda path: path.name)
 
 
+def database_versions(directory: Path, paths: list[Path]) -> dict:
+    """A DB materialization lives under its immutable per-file revision."""
+    return {p.name: p.parent.name for p in paths if p.parent != directory}
+
+
 def verify_sales_summary(signature: dict) -> None:
-    """Only a change to the published workbook invalidates the input snapshot."""
-    live = order_workbooks(Path(signature["directory"]))
+    """Reject a sales replacement or DB revision change before publication."""
+    directory = Path(signature["directory"])
+    live = order_workbooks(directory)
+    if database_versions(directory, live) != signature.get("database_versions", {}):
+        raise SalesSummaryRefreshing("订单预处理来源已变化，等待数据稳定后重新生成")
     expected = next((row for row in signature["files"] if row[0].casefold() == SALES_SUMMARY.casefold()), None)
     actual = None
     for path in live:

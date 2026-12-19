@@ -1,4 +1,4 @@
-"""One serialized, low-priority Excel refresh worker; HTTP never parses Excel."""
+"""Serialize background refreshes. HTTP requests never have to parse input workbooks."""
 from __future__ import annotations
 
 import json
@@ -16,8 +16,10 @@ import time
 from pathlib import Path
 
 from .config import DISPLAY_CONFIG_KEYS, load_config
-from .data_paths import SALES_SUMMARY, SalesSummaryRefreshing, dynamic_log_directory, is_input_workbook, order_workbooks
+from .data_paths import (SALES_SUMMARY, SalesSummaryRefreshing, database_versions, dynamic_log_directory,
+                         is_input_workbook, order_workbooks)
 from .model_identity import PINNED_CAMPAIGN, STAGE_SOURCE_NAME, CampaignNotPublished, campaign_edition
+from .order_source import SourceError
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_SECONDS = 60
@@ -112,11 +114,10 @@ def compatible_signature(signature):
     return signature
 
 
-def source_signature(source: Path) -> dict:
-    if not source.is_dir():
-        raise FileNotFoundError("订单 Excel 输入目录不存在")
+def source_signature(source: Path, *, paths: list[Path] | None = None) -> dict:
     entries = []
-    paths = order_workbooks(source)
+    if paths is None:
+        paths = order_workbooks(source)
     campaign = campaign_edition(source)
     for path in paths:
         if campaign and path.name == STAGE_SOURCE_NAME:
@@ -127,6 +128,8 @@ def source_signature(source: Path) -> dict:
         entries.append([path.name, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns])
     signature = {"directory": str(source.resolve()), "files": entries,
                  "calculation_revision": calculation_revision()}
+    if versions := database_versions(source, paths):
+        signature["database_versions"] = versions
     if campaign:
         signature["campaign"] = campaign.signature()
     return signature
@@ -167,7 +170,8 @@ def refresh_key(signature):
     signature = compatible_signature(signature)
     # Compare mtimes by filename, including catalogs published by older services.
     files = sorted((name.casefold(), mtime) for name, _, mtime, *_ in signature["files"] if watched_workbook(name))
-    return signature["directory"], files, signature.get("calculation_revision"), signature.get("campaign")
+    return (signature["directory"], files, signature.get("calculation_revision"), signature.get("campaign"),
+            signature.get("database_versions"))
 
 
 class RefreshSchedule:
@@ -191,15 +195,17 @@ class RefreshSchedule:
 
 
 def copy_stable_inputs(source: Path, destination: Path, expected: dict) -> None:
-    if source_signature(source) != expected:
-        raise RuntimeError("Excel 已变化，等待下一次稳定后更新")
+    paths = order_workbooks(source)
+    if source_signature(source, paths=paths) != expected:
+        raise RuntimeError("订单输入已变化，等待下一次稳定后更新")
+    selected = {p.name: p for p in paths}
     if "campaign" in expected:
         campaign = campaign_edition(source)
         if campaign is None or campaign.signature() != expected["campaign"]:
             raise RuntimeError("小订与首销发布数据发生变化，请重试")
         (destination / PINNED_CAMPAIGN).write_bytes(campaign.payload)
     for name, size, *_ in expected["files"]:
-        shutil.copy2(source / name, destination / name)
+        shutil.copy2(selected[name], destination / name)
         if (destination / name).stat().st_size != size:
             raise RuntimeError("Excel 快照复制不完整")
     if source_signature(source) != expected:
@@ -286,6 +292,7 @@ class AutoSync:
         self.phase = "waiting"
         self.error = None
         self.checked_at = None
+        self.last_scan = None
         self.owner = None
 
     def status(self):
@@ -357,6 +364,7 @@ class AutoSync:
         while not self.stop_event.wait(delay):
             try:
                 signature = source_signature(self.source)
+                self.last_scan = signature
                 self.checked_at = time.time()
                 build, delay = self.schedule.observe(signature, published_signature(self.runtime), time.monotonic())
                 if not build:
@@ -380,6 +388,6 @@ class AutoSync:
                 self._terminate_worker()
                 LOG.exception("订单自动同步失败；保留上一批可用数据")
                 self.phase = "error"
-                self.error = str(exc) if isinstance(exc, CampaignNotPublished) else "更新失败，当前显示上次数据"
+                self.error = str(exc) if isinstance(exc, (CampaignNotPublished, SourceError)) else "更新失败，当前显示上次数据"
                 self.schedule.pending = None
                 delay = self.schedule.check_seconds

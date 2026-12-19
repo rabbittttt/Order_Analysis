@@ -436,7 +436,7 @@ def _coverage_date(cell, *, day_header=False):
         return value
     if isinstance(value, str):
         text = clean_text(value).replace("年", "-").replace("月", "-").replace("日", "")
-        match = re.fullmatch(r"(\d{2}|\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T]00:00:00)?", text)
+        match = re.fullmatch(r"(\d{2}|\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T]00:00(?::00)?)?", text)
         if match:
             try:
                 year, month, day = map(int, match.groups())
@@ -1355,9 +1355,8 @@ class WorkbookStore:
         self._boundary_chart_logs: set[tuple] = set()
         self._chart_conflict_logs: set[tuple] = set()
 
-    def load(self, exclude_names: Iterable[str] = (), *, raw_only_names: Iterable[str] = (), data_only_view: bool = False) -> None:
-        if not self.input_dir.exists():
-            raise FileNotFoundError(f"输入目录不存在: {self.input_dir}")
+    def load(self, exclude_names: Iterable[str] = (), *, raw_only_names: Iterable[str] = (),
+             data_only_view: bool = False, paths: Iterable[Path] | None = None) -> None:
         self._find_all_cache.clear()
         self._combined_cache.clear()
         self._source_aliases.clear()
@@ -1367,7 +1366,9 @@ class WorkbookStore:
         self._chart_conflict_logs.clear()
         excluded = set(exclude_names)
         raw_only = {name.casefold() for name in raw_only_names}
-        paths = [path for path in order_workbooks(self.input_dir) if path.name not in excluded]
+        if paths is None:
+            paths = order_workbooks(self.input_dir)
+        paths = [path for path in paths if path.name not in excluded]
         if not paths:
             LOGGER.warning("输入目录中没有找到 .xlsx 文件: %s", self.input_dir)
         hits = 0

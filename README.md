@@ -20,6 +20,14 @@
 ..\.venv\Scripts\python.exe main.py --no-open
 ```
 
+订单结果支持 Excel 和 SQLite，动态服务与静态网页共用以下设置。
+
+- 默认 `ORDER_SOURCE_MODE=auto`。对八类订单报表按完整文件名分别取库中 `saved_at` 最新的结果，允许不同运行批次。库中没有对应文件时使用 Excel，历史分册（如 `_2021-2025.xlsx`）单独选择。库不存在时保持原有 Excel 流程。
+- `ORDER_SOURCE_MODE=sqlite` 仅从库取八类订单报表。缺库、缺少当期报表或只有历史分册时报错。销量数据汇总等其他输入仍读 Excel，小订首销版本沿用原有发布流程。
+- `ORDER_SOURCE_MODE=excel` 忽略订单预处理库。需要完全使用自选 Excel 目录时可设置此项。
+
+默认库为 `工作台数据/database/order-preprocess/order-preprocess.sqlite3`，可用 `ORDER_PREPROCESS_DB` 覆盖。相对库路径从订单输入目录的上两级解析。已有库无法读取时，生成失败并保留上次发布结果。底表下载使用实际选用的工作簿。库来源的工作簿按单元格、编号格式和合并范围还原，公式保留为文本，不包含原 Excel 的图表或完整样式。
+
 默认输入为同级 `工作台数据/shared/订单汇总/`；`ORDER_DASHBOARD_INPUT` 可指定输入目录，显式 `SHARED_DATA_ROOT` 则选择其下的 `订单汇总/`。默认和环境配置路径不依赖当前命令行目录。不在代码中写入本机盘符。`SHARED_DATA_ROOT` 可指定共享根目录，推荐相对值 `../工作台数据/shared`，统一相对于“订单分析”项目根目录解析，也兼容绝对路径。显式 `--input` 和 `--output` 可覆盖本次输入和输出，其相对值仍按运行命令时的当前目录解析。
 
 默认生成动态数据至本项目 `../工作台数据/database/orderiq/runtime/`；`--static` 生成 `output_file/鸿蒙智行订单分析汇总_静态版.html`。静态生成日志位于 `output_file/log/`，动态服务及每批生成日志位于 `../工作台数据/logs/orderiq/`，运行缓存位于输出目录 `.cache/` 并在结束后清理。共享输入只读，不生成或覆盖共享销量汇总，也不清理共享目录缓存。运行命令不再接受预测专属参数。
@@ -28,6 +36,7 @@
 工作区/
   工作台数据/
     shared/订单汇总/            订单 Excel 输入
+    database/order-preprocess/  订单预处理库（可选，只读）
     database/orderiq/runtime/   动态批次与当前指针
     logs/orderiq/               动态服务和构建日志
   订单分析/

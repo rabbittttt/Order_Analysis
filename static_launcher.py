@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from core.data_paths import PROJECT_ROOT, shared_data_root
+from core.order_source import database_path, mode
 
 ROOT = Path(__file__).resolve().parent
 
@@ -44,6 +45,9 @@ def choose_input_directory() -> Path | None:
             return None
         try:
             source = source.resolve()
+            selected = mode()
+            if selected == "sqlite" or (selected == "auto" and database_path(source).is_file()):
+                return source  # The generator validates the selected database and report families.
             if not source.is_dir():
                 print(f"目录不存在：{source}")
                 continue

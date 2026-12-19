@@ -34,7 +34,7 @@ SERVICE_COMMIT = source_commit(ROOT)
 SERVICE_SOURCE_FILES = (
     "server.py", "main.py", "requirements.txt", "core/revision.py", "core/server.py",
     "core/annotations.py", "core/sync.py", "core/config.py", "core/renderer.py",
-    "core/web_shell.py", "core/data_paths.py",
+    "core/web_shell.py", "core/data_paths.py", "core/order_source.py",
 )
 # Keep the running process identity fixed even when a newer release is written.
 SERVICE_FINGERPRINT = hashlib.sha256(
@@ -409,7 +409,20 @@ def create_app(
                         names[path.name.casefold()] = path.name
             except OSError:
                 pass  # Still report the standard and previously published files.
+            # Read materialized sources from the latest background scan; HTTP never opens the DB.
+            observed = sync.last_scan or (baseline if same_input else None) or {}
+            db_versions = observed.get("database_versions", {})
+            previous_versions = (baseline or {}).get("database_versions", {})
+            sampled = {row[0]: row[2] for row in observed.get("files", [])}
+            names.update({name.casefold(): name for name in db_versions})
             for name in names.values():
+                if name in db_versions:
+                    current = sampled[name]
+                    changed = current != previous.get(name) or db_versions[name] != previous_versions.get(name)
+                    files.append({"name": name, "source": "sqlite", "current_mtime_ns": str(current),
+                                  "published_mtime_ns": str(previous[name]) if name in previous else None,
+                                  "changed": changed if same_input else None})
+                    continue
                 try:
                     current = (sync.source / name).stat().st_mtime_ns
                 except FileNotFoundError:
@@ -419,7 +432,7 @@ def create_app(
                     continue
                 files.append({"name": name, "current_mtime_ns": str(current) if current is not None else None,
                               "published_mtime_ns": str(previous[name]) if name in previous else None,
-                              "changed": (current != previous.get(name)) if same_input else None})
+                              "changed": (current != previous.get(name) or name in previous_versions) if same_input else None})
         return {**info, "sync": sync.status() if sync else {"phase": "disabled"},
                 "page_dataset": page_dataset, "page_is_current": page_dataset == dataset if page_dataset else None,
                 "published_input_matches": same_input if sync and baseline else None, "watched_files": files}

@@ -20,7 +20,7 @@ from core.sync import CHECK_SECONDS, STABLE_SECONDS
 from core.components import add_kpi_comparisons
 from core.config import apply_display_config, load_config
 from core.data_paths import (PROJECT_ROOT, SALES_SUMMARY, SalesSummaryRefreshing, dynamic_log_directory,
-                             orders_input_directory)
+                             order_workbooks, orders_input_directory)
 from core.discovery import catalog_subjects, discover_subjects, set_capabilities
 from core.excel import WorkbookStore, clean_text, format_excel_cell, reset_conflict_diagnostics
 from core.model_identity import STAGE_SOURCE_NAME, campaign_batch
@@ -274,15 +274,16 @@ def _build(input_dir, output_file, *, runtime_dir, source_signature, static, pub
     manifest_mode = config.get("build_manifest_mode", "compact")
     if manifest_mode not in {"compact", "full", "off"}:
         raise ValueError("config.json 的 build_manifest_mode 必须是 compact、full 或 off")
+    paths = order_workbooks(input_dir, frozen=source_signature is not None)
     if source_signature is None:
         # Capture inputs and calculation rules together with the results for later reuse.
         from core.sync import source_signature as input_signature
-        source_signature = input_signature(input_dir)
+        source_signature = input_signature(input_dir, paths=paths)
     cache_dir = runtime_dir / ".cache" / "excel" if publish_only else output_file.parent / ".cache" / "excel"
     store = WorkbookStore(input_dir, cache_dir=cache_dir, cache_by_content=publish_only)
     stage_started = perf_counter()
     store.load(exclude_names={STAGE_SOURCE_NAME}, raw_only_names={SALES_SUMMARY},
-               data_only_view=config.get("chart_render_mode") == "generated")
+               data_only_view=config.get("chart_render_mode") == "generated", paths=paths)
     load_seconds = perf_counter() - stage_started
     if store.load_errors:
         store.close()
