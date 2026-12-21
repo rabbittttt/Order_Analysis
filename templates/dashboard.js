@@ -1393,8 +1393,9 @@
       :`${esc(periods[i])} · ${esc(item.name)} · ${channelValue(item.values?.[i],stackedShares?'percent':'number')}`;
     const totalDescription=i=>`${esc(periods[i])} · ${esc(dimension)}总量 ${channelValue(totals[i])} 单`;
     const shareLabel=value=>value>=0.01?`${(value*100).toFixed(0)}%`:'';
-    const labelWidths=series.flatMap(item=>valuesFor(item).flatMap((value,i)=>channelKnown(value)&&(!stackedShares||value>=0.01)?[stackedShares?rhythmTextWidth(shareLabel(value),12)+12:fmt(value).length*8+12]:[]));
-    const labelStep=Math.max(42,...periods.map(period=>rhythmTextWidth(rhythmAxisText(period),12)+8),...labelWidths,...totals.filter(channelKnown).map(value=>fmt(value).length*8+12));
+    const labelWidths=series.flatMap(item=>valuesFor(item).flatMap((value,i)=>channelKnown(value)&&(!stackedShares||value>=0.01)?[stackedShares?rhythmTextWidth(shareLabel(value),11)+4:fmt(value).length*8+12]:[]));
+    const labelStep=Math.max(34,...periods.map(period=>rhythmTextWidth(rhythmAxisText(period),11)+4),
+      ...labelWidths,...totals.filter(channelKnown).map(value=>rhythmTextWidth(fmt(value),12)+6));
     g.width=Math.max(periods.length,1)*labelStep;g.step=labelStep;
     const labelGap=18,labelTop=16,labelsByPeriod=periods.map(()=>[]);
     const labelCounts=periods.map((_,i)=>series.filter(item=>{
@@ -1404,7 +1405,7 @@
     const extraHeight=Math.max(0,labelTop+(Math.max(0,...labelCounts)-1)*labelGap+8-g.bottom);
     g.height+=extraHeight;g.bottom+=extraHeight;
     const plotHeight=g.bottom-g.top;
-    const stacked=periods.map(()=>0),barWidth=stackedBarWidth(g.step);
+    const stacked=periods.map(()=>0),barWidth=Math.min(24,g.step*.62);
     const bars=stackedShares?series.map(item=>valuesFor(item).map((share,i)=>{
       if(!channelKnown(share)||share<=0)return '';
       stacked[i]+=share;
@@ -1539,8 +1540,14 @@
       dimensions.set('电池包',new Map(battery.series.map(({name,shares,counts})=>
         [name,{name,shares:align(shares),counts:align(counts)}])));
     }
-    return [...dimensions].filter(([,options])=>options.size).map(([dimension,options])=>
-      ({dimension,periods,series:[...options.values()]}));
+    // Older batches without sheet order retain their first-seen series order.
+    const order=new Map(view.structure_order||[]);
+    const names=new Set([...order.keys(),...dimensions.keys()]);
+    return [...names].filter(name=>dimensions.get(name)?.size).map(dimension=>{
+      const options=dimensions.get(dimension);
+      const labels=new Set([...(order.get(dimension)||[]),...options.keys()]);
+      return {dimension,periods,series:[...labels].filter(label=>options.has(label)).map(label=>options.get(label))};
+    });
   }
   function renderFunnel(stages){
     const rate=value=>Number.isFinite(value)?`${(value*100).toFixed(1)}%`:'—',quantity=value=>Number.isFinite(value)?fmt(value):'—';

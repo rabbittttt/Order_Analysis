@@ -210,6 +210,10 @@ const battery={periods:periods.slice(1),series:[
 ]};
 const trends=structureTrends({periods,pages},'27WK01',battery);
 assert.deepEqual(trends.map(row=>row.dimension),['版本','电池包']);
+const ordered=structureTrends({periods,pages,structure_order:[['电池包',[]],['版本',['B','A','C']]]},'27WK01',battery);
+assert.deepEqual(ordered.map(row=>row.dimension),['电池包','版本']);
+assert.deepEqual(ordered[1].series.map(row=>row.name),['B','A','C']);
+assert.deepEqual(ordered[1].series[0].shares,[.3,.8,.7,null]);
 assert.deepEqual(trends[1].periods,periods.slice(0,4));
 assert.deepEqual(trends[1].series[0].shares,[null,1,0,null]);
 assert.deepEqual(trends[1].series[0].counts,[null,20,0,null]);

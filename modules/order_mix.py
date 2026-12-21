@@ -234,7 +234,14 @@ class MixModule:
                     "sections": sections,
                 }
                 previous = data
-            views[grain] = {"periods": periods, "default_period": latest_detail_period(periods), "pages": pages}
+            # The parser creates every period from the same sheet rows, including empty cells.
+            # Keep this order once per sheet, independent of rankings and hidden zero shares.
+            source_order = [
+                [name, [row["label"] for row in rows]]
+                for name, rows in parsed[periods[0]]["structures"].items()
+            ]
+            views[grain] = {"periods": periods, "default_period": latest_detail_period(periods),
+                            "pages": pages, "structure_order": source_order}
         if daily_facts:
             views["day"]["mix_facts"] = daily_facts
         return Dashboard(self.id, subject.id, views, sources) if views else None
