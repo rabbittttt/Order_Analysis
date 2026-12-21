@@ -511,6 +511,30 @@ assert.equal(injectLaunchDateRows([launch,unrelated])[1].data.rows.length,1,'unr
         self.assertIn('height:var(--rhythm-frame-height)', css)
         self.assertIn('overflow-x:auto', css)
 
+    @unittest.skipUnless(shutil.which('node'), 'Node.js required')
+    def test_daily_cancellation_uses_published_totals_and_separate_hover_values(self):
+        checks = r'''
+const assert=require('node:assert/strict');
+const row={period:'2026-12-01',daily:3,big_daily:null,total_daily:10,small_rate:0,big_rate:null};
+const html=renderDailyCancel([row]);
+assert(html.includes('data-total="10"'));
+assert(html.includes('data-rhythm-bar="total" data-value="10"'));
+assert(!html.includes('data-rhythm-bar="small"'));
+assert(!html.includes('data-rhythm-bar="big"'));
+assert(html.includes('退订合计\t10\n当日小订退\t3\n当日大定退\t—'));
+assert(!html.includes('退订合计 13'));
+const conflict=renderDailyCancel([{...row,big_daily:9}]);
+assert(conflict.includes('data-total="10"')&&!conflict.includes('data-rhythm-bar="big"'));
+const zero=renderDailyCancel([{...row,total_daily:0}]);
+assert(zero.includes('data-total="0"')&&!zero.includes('data-total="3"'));
+const unknown=renderDailyCancel([{...row,total_daily:null}]);
+assert(unknown.includes('data-total=""')&&unknown.includes('退订合计 —'));
+const split=renderDailyCancel([{...row,big_daily:7}]);
+assert(split.includes('data-total="10"')&&split.includes('data-rhythm-bar="small" data-value="3"'));
+assert(split.includes('data-rhythm-bar="big" data-value="7"')&&!split.includes('data-rhythm-bar="total"'));
+'''
+        subprocess.run(['node', '-'], input=(self.rhythm_runtime() + checks).encode('utf-8'), check=True)
+
     def test_rhythm_geometry_is_fixed_pixel_and_labels_cannot_drift(self):
         node = shutil.which('node')
         if not node:

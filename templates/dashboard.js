@@ -288,7 +288,7 @@
         if(barHeight>0)barAreas.push({left:cx-barWidth/2,right:cx+barWidth/2,top,bottom:top+barHeight});
         const text=fmt(value);
         for(const fontSize of [RHYTHM_LAYOUT.fontSize,RHYTHM_LAYOUT.minFontSize]){
-          if(value<=0||barHeight<fontSize+8||rhythmTextWidth(text,fontSize)>barWidth-4)continue;
+          if(item.hideSegmentLabel||value<=0||barHeight<fontSize+8||rhythmTextWidth(text,fontSize)>barWidth-4)continue;
           const y=top+barHeight/2+fontSize*.35,box=rhythmLabelBox(text,cx,y,fontSize);
           if(!rhythmLabelClear(box,occupied,points,segments))continue;
           saveLabel({text,x:cx,y,box,fontSize,kind:'segment',index});break;
@@ -312,7 +312,7 @@
     });
     const axis=axisIndices.sort((a,b)=>a-b).map(index=>{return rhythmAxisMarkup(axisMeta[index],x(index),bottom+20,bottom+17,bottom+38)}).join('');
     const totalLabel={'small-day':'小订合计','cancel-day':'退订合计','launch-day':'来源合计','small-hour':'总量','launch-hour':'总量'}[spec.kind];
-    return `<svg class="rhythm-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px" data-plot-left="${left}" data-plot-right="${right}" data-plot-height="${plotHeight}" role="img" aria-label="${esc(spec.title)}"><line aria-hidden="true" class="rhythm-axis-line" x1="${left}" y1="${bottom}" x2="${width-right}" y2="${bottom}"/>${bars}${curves}${labelLinks}${valueLabels}${axis}${rhythmDayTargets(rows,axisMeta,left,step,height,series,lines,totalLabel)}</svg>`;
+    return `<svg class="rhythm-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px" data-plot-left="${left}" data-plot-right="${right}" data-plot-height="${plotHeight}" role="img" aria-label="${esc(spec.title)}"><line aria-hidden="true" class="rhythm-axis-line" x1="${left}" y1="${bottom}" x2="${width-right}" y2="${bottom}"/>${bars}${curves}${labelLinks}${valueLabels}${axis}${rhythmDayTargets(rows,axisMeta,left,step,height,spec.detailSeries||series,lines,totalLabel)}</svg>`;
   }
   function renderRhythmChart(spec){
     const legend=[...(spec.series||[]),...(spec.lines||[]).map(line=>({...line,line:true}))].map(item=>`<span><i${item.line?' class="line-key"':''} style="background:${item.color}"></i>${esc(item.label)}</span>`).join('');
@@ -1671,12 +1671,20 @@
   function renderTrend(rows){return renderColumns(rows.map(row=>({label:row.period,value:row.daily||0})),declineColor)}
   function renderDailyCancel(rows){
     if(!rows?.length)return '<div class="empty-image">暂无日度退订数据</div>';
+    const countText=value=>rhythmKnown(value)?fmt(value):'—';
+    const rateText=value=>rhythmKnown(value)?(value*100).toFixed(1)+'%':'—';
+    const parts=[{key:'small',label:'当日小订退',color:rhythmColors.coral},{key:'big',label:'当日大定退',color:rhythmColors.orange}];
     const data=rows.map(row=>{
-      const small=Math.max(Number(row.daily||0),0),big=Math.max(Number(row.big_daily||0),0),small_rate=row.small_rate==null||row.small_rate===''?null:Number(row.small_rate),big_rate=row.big_rate==null||row.big_rate===''?null:Number(row.big_rate);
-      const rateText=value=>rhythmKnown(value)?(value*100).toFixed(1)+'%':'—';
-      return {label:row.period,date:row.period,stageStart:row.stage_start,total:small+big,values:{small,big},rates:{small_rate,big_rate},tooltip:`${row.period} · 当日小订退 ${fmt(small)} · 当日大定退 ${fmt(big)} · 退订合计 ${fmt(small+big)} · 小订退率 ${rateText(small_rate)} · 大定退率 ${rateText(big_rate)}`};
+      // Legacy snapshots used big_daily for two different columns. Never infer totals from them.
+      const small=row.daily??null,total=row.total_daily??null,big='total_daily' in row?row.big_daily??null:null;
+      const small_rate=row.small_rate==null||row.small_rate===''?null:Number(row.small_rate);
+      const big_rate=row.big_rate==null||row.big_rate===''?null:Number(row.big_rate);
+      return {label:row.period,date:row.period,stageStart:row.stage_start,total,values:{small,big,total},rates:{small_rate,big_rate},
+        tooltip:`${row.period} · 当日小订退 ${countText(small)} · 当日大定退 ${countText(big)} · 退订合计 ${countText(total)} · 小订退率 ${rateText(small_rate)} · 大定退率 ${rateText(big_rate)}`};
     });
-    return renderRhythmChart({kind:'cancel-day',title:'日度退订与退订率趋势',rows:data,maxValue:chartMax(rows.map(row=>Number(row.daily||0)+Number(row.big_daily||0))),series:[{key:'small',label:'当日小订退',color:rhythmColors.coral},{key:'big',label:'当日大定退',color:rhythmColors.orange}],lines:[{key:'small_rate',label:'累计小订退率',color:'#0070C0',textColor:'#075fa8',digits:1},{key:'big_rate',label:'大定退率',color:rhythmColors.purple,textColor:'#6930bd',digits:1}]});
+    const split=data.every(({total,values:{small,big}})=>rhythmKnown(small)&&rhythmKnown(big)&&small+big===total);
+    const series=split?parts:[{key:'total',label:'当日总退订',color:rhythmColors.coral,hideSegmentLabel:true}];
+    return renderRhythmChart({kind:'cancel-day',title:'日度退订与退订率趋势',rows:data,maxValue:chartMax(data.map(row=>row.total)),series,detailSeries:parts,lines:[{key:'small_rate',label:'累计小订退率',color:'#0070C0',textColor:'#075fa8',digits:1},{key:'big_rate',label:'大定退率',color:rhythmColors.purple,textColor:'#6930bd',digits:1}]});
   }
   function renderHourlyChart(rows,day){
     const filtered=day==="总计"?(rows||[]):(rows||[]).filter(row=>String(row.period||"")===day);

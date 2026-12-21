@@ -77,7 +77,7 @@ class GenerationCampaignTests(TestCase):
         for name,month,quantity in ((ULTRA,5,10),(PRO,8,150)):
             sheet = cancel.create_sheet(name+'_日度退订')
             sheet.append(['日期','当日小订退','累计小订退','当日退订数','小转大率','小订退订率','大定退订率'])
-            sheet.append([date(2024,month,1),quantity,quantity,0,0,quantity/1000,0])
+            sheet.append([date(2024,month,1),quantity,quantity,quantity,0,quantity/1000,0])
             selection = cancel.create_sheet(name + '_选配退订')
             selection.append(['版本退订比例'])
             selection.append(['版本', '小订数', '总退订数', '小订后退订比例', '大定后退订比例', '总退订比例'])

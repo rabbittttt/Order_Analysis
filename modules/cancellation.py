@@ -64,7 +64,8 @@ DAILY_HEADERS = {
     "date": {"取消日期", "退订日期", "日期"},
     "daily_small": {"当日小订退", "当日小订退订", "当日小订后退订"},
     "cumulative_small": {"累计小订退", "累计小订退订"},
-    "daily_big": {"当日退订数", "当日大定退", "当日大定退订"},
+    "daily_total": {"当日退订数", "当日总退订数", "当日总退订", "当日总退"},
+    "daily_big": {"当日大定退", "当日大定退订", "当日大定退订数"},
     "conversion_rate": {"整体 - 小订转大定 %", "整体-小订转大定比例", "小订转大定比例", "小转大率"},
     "small_rate": {"整体 - 小订退 %", "整体-小订后退订%", "小订退订率"},
     "big_rate": {"整体 - 大定退 %", "整体-大定后退订%", "大定退订率"},
@@ -177,31 +178,53 @@ def _parse_hourly_retreat(sheet) -> list[dict]:
 
 
 def _parse_daily_retreat(sheet) -> list[dict]:
-    required = {"date", "daily_small", "cumulative_small", "daily_big", "conversion_rate", "small_rate", "big_rate"}
-    resolved = _find_header(sheet, DAILY_HEADERS, required, "日度退订")
+    resolved = _find_header(sheet, DAILY_HEADERS, {"date", "daily_small"}, "日度退订")
     if resolved is None:
         return []
     start_row, columns = resolved
-    def rate(row, field):
+    if not ({"daily_total", "daily_big"} & columns.keys()):
+        LOGGER.warning("%s 日度退订缺少当日总退订或大定退列", sheet.title)
+        return []
+
+    def number(row, field, *, rate=False):
+        if field not in columns:
+            return None
         cell = sheet.cell(row, columns[field])
-        value = None if isinstance(cell.value, bool) else cell_number(cell, rate=True, default=None)
-        return value if isinstance(value, (int, float)) and math.isfinite(value) else None
+        value = None if isinstance(cell.value, bool) else cell_number(cell, rate=rate, default=None)
+        if value is None or not math.isfinite(value) or (not rate and value < 0):
+            return None
+        return value
 
     rows = []
+    conflicts = 0
     for row in range(start_row, sheet.max_row + 1):
         date_cell = sheet.cell(row, columns["date"])
         period = _date_text(date_cell.value, date_cell.number_format)
         if not period:
             continue
+        small = number(row, "daily_small")
+        big = number(row, "daily_big")
+        total = number(row, "daily_total")
+        # Only the legacy two-component layout lacks an authoritative total column.
+        if "daily_total" not in columns and small is not None and big is not None:
+            total = small + big
+        if total is not None and (
+            any(value is not None and value > total for value in (small, big))
+            or (small is not None and big is not None and small + big != total)
+        ):
+            conflicts += 1
         rows.append({
             "period": period,
-            "daily": safe_number(sheet.cell(row, columns["daily_small"]).value),
-            "big_daily": safe_number(sheet.cell(row, columns["daily_big"]).value),
-            "cumulative": safe_number(sheet.cell(row, columns["cumulative_small"]).value),
-            "convert_rate": rate(row, "conversion_rate"),
-            "small_rate": rate(row, "small_rate"),
-            "big_rate": rate(row, "big_rate"),
+            "daily": small,
+            "big_daily": big,
+            "total_daily": total,
+            "cumulative": number(row, "cumulative_small"),
+            "convert_rate": number(row, "conversion_rate", rate=True),
+            "small_rate": number(row, "small_rate", rate=True),
+            "big_rate": number(row, "big_rate", rate=True),
         })
+    if conflicts:
+        LOGGER.warning("%s 有 %d 行退订分项与总量不符，保留来源总量和原始分项", sheet.title, conflicts)
     return rows
 
 
@@ -284,7 +307,7 @@ class CancellationModule:
         daily_rows = _parse_daily_retreat(day_sheet)
         daily_cancel_by_period = {
             _period_key(row["period"]): row["daily"]
-            for row in daily_rows
+            for row in daily_rows if row["daily"] is not None
         }
         periods = [period for period in parsed if not any(marker in period for marker in ("近", "汇总", "累计", "总计"))]
         if not periods:
@@ -326,7 +349,7 @@ class CancellationModule:
         if hourly_rows:
             start_label = f"{hourly_rows[0]['period']} {int(hourly_rows[0]['hour']):02d}:00"
 
-        # 日度退订趋势：当日小订退/大定退(柱) + 累计小订退率/大定退率/小转大率(折线)
+        # 日度退订按取消日期展示，分时留存的计算口径保持独立。
 
         total_orders = sum(row["orders"] for row in rhythm_rows)
         total_retained = sum(row["retained"] for row in rhythm_rows)
@@ -362,7 +385,7 @@ class CancellationModule:
                 "daily_cancel",
                 "日度退订趋势",
                 daily_rows,
-                "当日小订退/大定退 · 累计小订退率/大定退率/小转大率",
+                "当日总退订 · 累计小订退率/大定退率",
                 source=day_source,
             ))
         if select:

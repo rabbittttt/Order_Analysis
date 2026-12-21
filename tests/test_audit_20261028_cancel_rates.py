@@ -20,6 +20,32 @@ class CancellationUnknownRateTests(unittest.TestCase):
             sheet.append([f'2026-10-{i:02}', 10, i*10, 2, value, value, value])
         return _parse_daily_retreat(sheet)
 
+    def test_source_total_is_never_a_component(self):
+        book = Workbook()
+        self.addCleanup(book.close)
+        sheet = book.active
+        sheet.append(['当日退订数', '取消日期', '当日小订退', '当日大定退订'])
+        for day, total, small, big in [(1, 10, 3, None), (2, 10, 3, 7), (3, 0, 0, 0),
+                                       (4, None, 3, 7), (5, 0, 3, None), (6, 10, None, 1),
+                                       (7, 10, 3, 9), (8, '—', False, '#N/A')]:
+            sheet.append([total, f'2026-12-{day:02}', small, big])
+        with self.assertLogs('modules.cancellation', level='WARNING') as logs:
+            rows = _parse_daily_retreat(sheet)
+        self.assertIn('2 行退订分项与总量不符', logs.output[0])
+        self.assertEqual([(r['total_daily'], r['daily'], r['big_daily']) for r in rows], [
+            (10, 3, None), (10, 3, 7), (0, 0, 0), (None, 3, 7), (0, 3, None),
+            (10, None, 1), (10, 3, 9), (None, None, None),
+        ])
+
+    def test_explicit_split_without_total_requires_both_counts(self):
+        self.assertEqual(self.parse([0])[0]['total_daily'], 12)
+        book = Workbook()
+        self.addCleanup(book.close)
+        sheet = book.active
+        sheet.append(['取消日期', '当日小订退', '当日大定退'])
+        sheet.append(['2026-12-01', 3, None])
+        self.assertIsNone(_parse_daily_retreat(sheet)[0]['total_daily'])
+
     def test_empty_error_and_invalid_rates_stay_unknown(self):
         rows = self.parse([None, '', ' ', '—', '#DIV/0!', '#N/A', '待更新',
                            True, False, 'NaN', 'Infinity', '-Infinity'])

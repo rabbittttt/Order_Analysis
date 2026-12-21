@@ -1235,7 +1235,7 @@ class SubjectParsingTests(unittest.TestCase):
         day_sheet.cell(3, 1, datetime(2026, 8, 5))
         day_sheet.cell(3, 2, 10)
         day_sheet.cell(3, 3, 10)
-        day_sheet.cell(3, 4, 3)
+        day_sheet.cell(3, 4, 13)
         day_sheet.cell(3, 5, 0.2)
         day_sheet.cell(3, 6, 0.1)
         day_sheet.cell(3, 7, 0.03)
@@ -1283,7 +1283,7 @@ class SubjectParsingTests(unittest.TestCase):
         day_sheet.title = "问界 M6 2026款_日度退订"
         day_sheet.append(["日度退订"])
         day_sheet.append(["整体 - 大定退 %", "累计小订退", "取消日期", "整体 - 小订退 %", "当日退订数", "整体 - 小订转大定 %", "当日小订退"])
-        day_sheet.append([0.03, 10, datetime(2026, 8, 5), 0.1, 3, 0.2, 10])
+        day_sheet.append([0.03, 10, datetime(2026, 8, 5), 0.1, 13, 0.2, 10])
         hourly_sheet = cancel_book.create_sheet("问界 M6 2026款_小订分时退订")
         hourly_sheet.append(["小订分时退订"])
         hourly_sheet.append(["总退订数", "小订数", "小订日期", "小订小时"])
@@ -1301,7 +1301,7 @@ class SubjectParsingTests(unittest.TestCase):
         rhythm = next(item for item in page["sections"] if item["kind"] == "small_order_rhythm")["data"][0]
         self.assertEqual((rhythm["orders"], rhythm["cancel"], rhythm["retained"]), (20, 2, 18))
         daily = next(item for item in page["sections"] if item["kind"] == "daily_cancel")["data"][0]
-        self.assertEqual((daily["daily"], daily["big_daily"]), (10, 3))
+        self.assertEqual((daily["daily"], daily["big_daily"], daily["total_daily"]), (10, None, 13))
         self.assertEqual((daily["convert_rate"], daily["small_rate"], daily["big_rate"]), (0.2, 0.1, 0.03))
 
 
