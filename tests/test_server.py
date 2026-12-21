@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import io
 import json
+import mimetypes
 import tempfile
 import unittest
 from pathlib import Path
@@ -330,6 +331,22 @@ class OrderDashboardServerTests(unittest.TestCase):
                       "/api/dashboard?dataset=first&subject=group&module=overview"):
             self.assertEqual(self.client.head(route).status_code, 200)
             self.assertEqual(self.client.head(route).content, b"")
+
+    def test_assets_ignore_incorrect_windows_mime_associations(self):
+        expected = {"css": "text/css", "js": "text/javascript", "svg": "image/svg+xml",
+                    "png": "image/png", "woff2": "font/woff2", "json": "application/json"}
+        mimetypes.guess_type("app.css")  # Load any system mappings before overriding them.
+        with patch.dict(mimetypes.types_map, {"." + ext: "text/plain" for ext in expected}):
+            for ext, media_type in expected.items():
+                with self.subTest(ext=ext):
+                    self.assertEqual(mimetypes.guess_type("asset." + ext)[0], "text/plain")
+                    name = "asset." + ext
+                    (self.web / "assets" / name).write_bytes(b"fixture")
+                    for method in (self.client.get, self.client.head):
+                        response = method("/assets/" + name)
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(response.headers["content-type"].split(";")[0], media_type)
+                        self.assertEqual(response.headers["x-content-type-options"], "nosniff")
 
     def test_missing_or_invalid_current_pointer_is_not_a_ready_service(self):
         self.set_current("../escape")

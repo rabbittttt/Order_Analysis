@@ -44,7 +44,13 @@ from core.data_paths import PROJECT_ROOT, persistent_directory
 DEFAULT_DATA_DIR = persistent_directory(PROJECT_ROOT) / "runtime"
 DEFAULT_STATE_DIR = persistent_directory(PROJECT_ROOT) / "annotations"
 LEGACY_ENTRY = "鸿蒙智行订单分析汇总.html"
-ASSET_SUFFIXES = {".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".json"}
+# Keep the asset allowlist independent of Windows registry MIME associations.
+ASSET_MEDIA_TYPES = {
+    ".css": "text/css", ".js": "text/javascript", ".json": "application/json",
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+    ".svg": "image/svg+xml", ".webp": "image/webp", ".ico": "image/x-icon",
+    ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf",
+}
 
 
 def data_fingerprint(data_dir: Path) -> str:
@@ -586,10 +592,12 @@ def create_app(
     @app.api_route("/assets/{asset_path:path}", methods=["GET", "HEAD"])
     def asset(asset_path: str):
         relative = Path(asset_path)
-        if relative.suffix.lower() not in ASSET_SUFFIXES or any(part.startswith(".") for part in relative.parts):
+        media_type = ASSET_MEDIA_TYPES.get(relative.suffix.lower())
+        if media_type is None or any(part.startswith(".") for part in relative.parts):
             raise HTTPException(404, "资源不存在")
         return FileResponse(
             contained_file(web_root, "assets", asset_path),
+            media_type=media_type,
             headers={"Cache-Control": "private, max-age=3600"},
         )
 

@@ -292,6 +292,17 @@ button {
 
 .topbar .top-actions #syncStatus[hidden] {display:none !important}
 .topbar .top-actions #syncStatus>span {white-space:nowrap}
+#syncStatus [data-sync-diagnostics] {
+  padding:0;
+  border:0;
+  background:transparent;
+  color:inherit;
+  font:inherit;
+  text-decoration:none;
+  cursor:pointer;
+}
+#syncStatus [data-sync-diagnostics]:hover {color:var(--primary-strong)}
+#syncDiagnostics pre {white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--font-caption)}
 
 .topbar .filters {
   flex:0 0 auto;
@@ -2416,7 +2427,8 @@ button {
 .trend-annotation-tip {fill:#a45115}
 .trend-annotation:focus .trend-annotation-box {stroke:var(--primary);stroke-width:2}
 
-.trend-annotation-editor {
+.trend-annotation-editor,
+#syncDiagnostics {
   width:min(560px,calc(100% - 24px));
   max-height:85vh;
   padding:20px;
@@ -2426,9 +2438,12 @@ button {
   background:var(--card);
 }
 
-.trend-annotation-editor::backdrop {background:#0f172a70}
-.trend-annotation-editor header {display:flex;align-items:center;justify-content:space-between;gap:10px}
-.trend-annotation-editor h2 {font-size:var(--font-section);margin:0}
+.trend-annotation-editor::backdrop,
+#syncDiagnostics::backdrop {background:#0f172a70}
+.trend-annotation-editor header,
+#syncDiagnostics header {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.trend-annotation-editor h2,
+#syncDiagnostics h2 {font-size:var(--font-section);margin:0}
 
 #trendAnnotationForm {
   display:grid;

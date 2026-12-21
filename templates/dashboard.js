@@ -2224,29 +2224,54 @@
   const dashboardFrame=DYNAMIC && window.frameElement;
   const dashboardVisible=()=>!document.hidden && !dashboardFrame?.hidden;
   function syncBlocked(){
-    return !dashboardVisible()||$('#rawColumnMenu')?.open||$('#trendAnnotationEditor')?.open||$('#page')?.getAttribute('aria-busy')==='true'
+    return !dashboardVisible()||$('#syncDiagnostics')?.open||$('#rawColumnMenu')?.open||$('#trendAnnotationEditor')?.open||$('#page')?.getAttribute('aria-busy')==='true'
       ||Boolean(document.activeElement?.matches('input,textarea')&&performance.now()-lastInteraction<1500);
+  }
+  async function openSyncDiagnostics(params){
+    // Session-scoped gateways accept requests within the frame, not top-level navigation.
+    const dialog=document.createElement('dialog');
+    dialog.id='syncDiagnostics';
+    dialog.setAttribute('aria-labelledby','syncDiagnosticsTitle');
+    dialog.innerHTML='<header><h2 id="syncDiagnosticsTitle">刷新诊断</h2>'+
+      '<form method="dialog"><button class="trend-annotation-button">关闭</button></form></header>'+
+      '<pre aria-live="polite">正在读取…</pre>';
+    const output=dialog.querySelector('pre');
+    dialog.onclose=()=>dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    try{
+      output.textContent=JSON.stringify(await apiJson('diagnostics',params),null,2);
+    }catch(error){
+      output.textContent=error.message;
+    }
   }
   function setSyncStatus(message){
     const node=$('#syncStatus');if(!node)return;
     const generatedAt=DATA.meta?.generated_at;
     const time=generatedAt?`生成时间 ${String(generatedAt).replace('T',' ')}`:'';
     const labels=[[time,'sync-time'],[message?(time?' · ':'')+message:'','sync-message']].filter(([text])=>text);
-    const diagnosticUrl=DYNAMIC?apiUrl('diagnostics',{dataset:null,page_dataset:DATA.dataset_id}).href:'';
-    if(node.textContent===labels.map(([text])=>text).join('') && (!diagnosticUrl||node.querySelector('a')?.href===diagnosticUrl))return;
+    const params={dataset:null,page_dataset:DATA.dataset_id};
+    if(node.textContent===labels.map(([text])=>text).join('') &&
+       (!DYNAMIC||!time||node.querySelector('[data-sync-diagnostics]')?.dataset.syncDiagnostics===DATA.dataset_id))return;
     node.replaceChildren(...labels.map(([text,className])=>{
       const label=document.createElement('span');
       label.className=className;
-      if(className==='sync-time'&&diagnosticUrl){
-        const link=document.createElement('a');
-        link.dataset.syncDiagnostics='';
-        link.target='_blank';
-        link.rel='noopener';
-        link.style.cssText='color:inherit;text-decoration:none;font:inherit';
-        link.title='查看刷新诊断';
-        link.href=diagnosticUrl;
-        link.textContent=text;
-        label.append(link);
+      if(className==='sync-time'&&DYNAMIC){
+        const embedded=window!==window.top;
+        const trigger=document.createElement(embedded?'button':'a');
+        if(embedded){
+          trigger.type='button';
+          trigger.setAttribute('aria-haspopup','dialog');
+          trigger.onclick=()=>openSyncDiagnostics(params);
+        }else{
+          trigger.target='_blank';
+          trigger.rel='noopener';
+          trigger.href=apiUrl('diagnostics',params).href;
+        }
+        trigger.dataset.syncDiagnostics=DATA.dataset_id;
+        trigger.title='查看刷新诊断';
+        trigger.textContent=text;
+        label.append(trigger);
       }else label.textContent=text;
       return label;
     }));

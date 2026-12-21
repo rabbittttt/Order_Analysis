@@ -28,11 +28,18 @@ const batteryView={periods:batteryPeriods,default_period:'26WK46',pages:Object.f
     {name:'动力',rows:[{label:'纯电',share:1,count:10}]},{name:'电池包',rows:[]}
   ]}]}]))};
 let shell=fs.readFileSync(path.join(root,'templates/dashboard.html'),'utf8').replace('<script>window.DASHBOARD_DATA_B64="__DASHBOARD_DATA__";</script>','<script>window.ORDER_DASHBOARD_API_BASE="api/";</script>').replace('__DASHBOARD_RAW__','{}').replace('__DASHBOARD_BLOCKS__','{}').replace('__DASHBOARD_CSS__',()=>fs.readFileSync(path.join(root,'templates/dashboard.css'),'utf8')).replace('__DASHBOARD_JS__',()=>fs.readFileSync(path.join(root,'templates/dashboard.js'),'utf8')).replace('__TREND_ANNOTATIONS_JS__',()=>fs.readFileSync(path.join(root,'templates/trend_annotations.js'),'utf8')).replace('__BRAND_LOGO__','data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
+const gateway='/hima-apps/'+'a'.repeat(48);
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost'),p=url.pathname;requests.push({path:p,query:Object.fromEntries(url.searchParams),method:req.method});
  const send=(value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value))};
- if(!p.startsWith('/orderiq/api/')){res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(shell)}
- const route=p.slice('/orderiq/api/'.length);
+ if(p==='/workbench'){
+   res.setHeader('Content-Type','text/html;charset=utf-8');
+   return res.end(`<main id="frame-container"><iframe data-app="orderiq" style="width:100%;height:92vh" src="${gateway}/orderiq/?subject=m"></iframe></main>`);
+ }
+ const local=p.startsWith(gateway+'/')?p.slice(gateway.length):p;
+ if(!local.startsWith('/orderiq/api/')){res.setHeader('Content-Type','text/html;charset=utf-8');return res.end(shell)}
+ const route=local.slice('/orderiq/api/'.length);
+ if(route==='diagnostics')return send({page_dataset:url.searchParams.get('page_dataset'),example:'<em>text</em>'});
  if(route==='catalog')return send({...catalog,dataset_id:currentVersion,meta:{...catalog.meta,generated_at:generatedTimes[currentVersion]}});
  if(route==='sync')return send({dataset_id:currentVersion,phase:syncPhase,error:null});
  if(!['fixture-v1','fixture-v2','fixture-v3','fixture-v4'].includes(url.searchParams.get('dataset')))return send({detail:'missing dataset'},400);
@@ -63,12 +70,47 @@ const server=http.createServer(async(req,res)=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}/orderiq/`;
  const browser=await chromium.launch({headless:true,channel:'msedge',ignoreDefaultArgs:['--hide-scrollbars'],args:['--disable-features=OverlayScrollbar,FluentOverlayScrollbar']}),ctx=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),page=await ctx.newPage(),errors=[],checks=[];
  page.on('pageerror',e=>errors.push(e.message));const check=(label,v)=>{assert(v,label);checks.push(label);console.log('PASS',label)};
+ async function verifyEmbeddedDiagnostics(){
+  for(const width of [1440,390]){
+    await page.setViewportSize({width,height:830});
+    await page.goto(new URL('/workbench',base).href);
+    const frame=page.frameLocator('iframe[data-app="orderiq"]');
+    await frame.locator('.kpi').first().waitFor();
+    const trigger=frame.locator('#syncStatus button[data-sync-diagnostics]');
+    const dialog=frame.getByRole('dialog',{name:'刷新诊断'});
+    const response=page.waitForResponse(r=>new URL(r.url()).pathname===gateway+'/orderiq/api/diagnostics');
+    await trigger.click();
+    const result=await response, url=new URL(result.url());
+    check('嵌入刷新诊断保留多层路径和当前批次 '+width,
+      result.request().resourceType()==='fetch'&&url.search==='?page_dataset='+currentVersion&&ctx.pages().length===1);
+    await dialog.getByText(currentVersion).waitFor();
+    check('诊断按文本渲染且不溢出 '+width,await dialog.evaluate(node=>
+      !node.querySelector('em')&&node.getBoundingClientRect().right<=innerWidth&&node.scrollWidth<=node.clientWidth));
+    if(width===1440)await page.keyboard.press('Escape');
+    else await dialog.getByRole('button',{name:'关闭'}).click();
+    await dialog.waitFor({state:'hidden'});
+    check('关闭诊断保留当前看板 '+width,await frame.locator('.kpi').first().isVisible());
+    if(width===390){
+      await page.route('**/api/diagnostics?*',route=>route.fulfill({status:403,json:{detail:'访问受限'}}),{times:1});
+      await trigger.click();
+      await dialog.getByText('访问受限').waitFor();
+      check('权限拒绝后仍停留在原看板',ctx.pages().length===1&&await frame.locator('.kpi').first().isVisible());
+    }
+  }
+ }
  try{
   await page.addInitScript(()=>localStorage.setItem('order-dashboard.trend-annotations.visible','false'));
   await page.goto(base+'?subject=m');await page.waitForSelector('.kpi');
   check('看板标题来自当前展示配置',await page.title()===catalog.config.title && await page.locator('.brand strong').textContent()===catalog.config.title);
   check('桌面顶部显示当前批次生成时间',await page.locator('#syncStatus').isVisible()&&await page.locator('#syncStatus').textContent()===generationLabel('fixture-v1'));
   check('首屏仅请求当前看板，未请求底表或Excel',requests.filter(r=>r.path.endsWith('/dashboard')).length===1&&!requests.some(r=>/\/(raw|workbook)$/.test(r.path)));
+  const direct=page.locator('#syncStatus a[data-sync-diagnostics]');
+  check('直连保留原诊断链接',await direct.getAttribute('target')==='_blank'&&await direct.getAttribute('href')===base+'api/diagnostics?page_dataset=fixture-v1');
+  if(process.argv.includes('--diagnostics-only')){
+    await verifyEmbeddedDiagnostics();
+    check('无浏览器异常',errors.length===0);
+    return;
+  }
   const actionsMatchSource=()=>page.locator('.trend-annotation-actions>button').evaluateAll(buttons=>{
     if(buttons.length!==3||buttons.some(button=>!button.classList.contains('panel-source')))return false;
     const styles=buttons.map(button=>{
@@ -268,6 +310,7 @@ const server=http.createServer(async(req,res)=>{
   }));
   check('电池包组合图隐藏纵轴和水平网格线，保留周期标签',await battery.locator('.channel-y-axis,.channel-axis-units,.channel-chart-grid line').count()===0
     &&await battery.locator('.channel-axis-label').count()>0);
+  await verifyEmbeddedDiagnostics();
   check('无浏览器异常',errors.length===0);await ctx2.close();
  }finally{await browser.close();await new Promise(r=>server.close(r));}
  console.log(JSON.stringify({checks:checks.length,errors}));
