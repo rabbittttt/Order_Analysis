@@ -1075,7 +1075,7 @@
       if(state.module==='overview'&&item.kind==='stacked_trend'&&/(?:留存|净)小订趋势$/.test(item.title))return '';
       if(item===battery)return '';
       if(item===panorama){
-        const trends=structureTrends(view,state.period,battery?.data);
+        const trends=structureTrends(view,state.period,battery?.data,state.grain);
         const overview=trends.length?renderSection({...item,meta:'选配数量与占比趋势',data:trends},index):'';
         return overview+renderSection({kind:'mix_comparison',title:'阶段对照',meta:moduleLabels[state.module]+' · 历史重算'},index);
       }
@@ -1513,9 +1513,13 @@
       `<section class="structure-card"><h3>${esc(trend.dimension)}</h3>${renderMixTrend(trend)}</section>`);
     return `<div class="structure-grid">${cards.join("")}</div>`;
   }
-  function structureTrends(view,period,battery){
+  function structureTrends(view,period,battery,grain){
+    // Expand the chart only. Source pages, comparisons and the period picker stay unchanged.
+    const source=view.periods.slice(0,view.periods.indexOf(period)+1);
+    const periods=mixTrendPeriods(source,grain);
+    const reported=new Set(source);
+    const emptyCounts=periods.map(key=>reported.has(key)?null:0);
     // Rows are ranked separately each period. Join by option name, never by row number.
-    const periods=view.periods.slice(0,view.periods.indexOf(period)+1);
     const dimensions=new Map();
     periods.forEach((key,index)=>{
       const groups=view.pages[key]?.sections.find(section=>section.kind==='structure_cards')?.data||[];
@@ -1525,7 +1529,7 @@
         const options=dimensions.get(name);
         for(const row of rows){
           if(!options.has(row.label)){
-            options.set(row.label,{name:row.label,shares:periods.map(()=>null),counts:periods.map(()=>null)});
+            options.set(row.label,{name:row.label,shares:periods.map(()=>null),counts:emptyCounts.slice()});
           }
           const option=options.get(row.label);
           option.shares[index]=row.share??null;
@@ -1536,9 +1540,9 @@
     // The battery series retains zero rows omitted from the per-period option list.
     if(battery){
       const columns=new Map(battery.periods.map((key,i)=>[key,i]));
-      const align=values=>periods.map(key=>values?.[columns.get(key)]??null);
+      const align=(values,fallback)=>periods.map(key=>reported.has(key)?values?.[columns.get(key)]??null:fallback);
       dimensions.set('电池包',new Map(battery.series.map(({name,shares,counts})=>
-        [name,{name,shares:align(shares),counts:align(counts)}])));
+        [name,{name,shares:align(shares,null),counts:align(counts,0)}])));
     }
     // Older batches without sheet order retain their first-seen series order.
     const order=new Map(view.structure_order||[]);
@@ -1548,6 +1552,29 @@
       const labels=new Set([...(order.get(dimension)||[]),...options.keys()]);
       return {dimension,periods,series:[...labels].filter(label=>options.has(label)).map(label=>options.get(label))};
     });
+  }
+  function mixTrendPeriods(source,grain){
+    if(!grain||source.length<2)return source;
+    const {dateKey,periodKey}=window.TrendAnnotations;
+    const labels=new Map();
+    for(const label of source){
+      const key=periodKey(label,grain);
+      if(key)labels.set(key,label);
+    }
+    if(!labels.size)return source;
+    const keys=[...labels.keys()].sort();
+    const cursor=new Date(window.MixComparison.periodEnd(keys[0],grain));
+    const last=Date.parse(window.MixComparison.periodEnd(keys.at(-1),grain));
+    const shortMonth=grain==='month'&&!/^\d{4}/.test(labels.get(keys[0]));
+    const periods=[];
+    while(cursor.getTime()<=last){
+      const key=dateKey(cursor.toISOString().slice(0,10),grain);
+      const missing=grain==='week'?key.slice(2).replace('-WK','WK'):shortMonth?key.slice(2):key;
+      periods.push(labels.get(key)??missing);
+      if(grain==='month')cursor.setUTCMonth(cursor.getUTCMonth()+2,0);
+      else cursor.setUTCDate(cursor.getUTCDate()+(grain==='week'?7:1));
+    }
+    return periods;
   }
   function renderFunnel(stages){
     const rate=value=>Number.isFinite(value)?`${(value*100).toFixed(1)}%`:'—',quantity=value=>Number.isFinite(value)?fmt(value):'—';

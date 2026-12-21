@@ -150,5 +150,5 @@
     return { height, markup: '<g aria-hidden="true">' + stems + '</g>' + labels };
   }
 
-  window.TrendAnnotations = Object.freeze({ dateKey, render });
+  window.TrendAnnotations = Object.freeze({ dateKey, periodKey, render });
 })();

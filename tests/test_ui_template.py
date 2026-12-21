@@ -193,6 +193,9 @@ assert(renderRankCards({问界:topCards.问界.slice(0,3)},'',5).includes('问�
         totals = script[script.index("  function mixPeriodTotals("):script.index("  function renderMixLabels(")]
         checks = r"""
 const assert=require('node:assert/strict'),channelKnown=Number.isFinite;
+global.window={};
+require('./templates/trend_annotations.js');
+require('./templates/mix_comparison.js');
 const versions=[
   [{label:'A',share:.7,count:7},{label:'B',share:.3,count:3}],
   [{label:'B',share:.8,count:16},{label:'A',share:.2,count:4}],
@@ -225,13 +228,29 @@ assert.deepEqual(group.series[0].counts,[7,4,null,null]);
 assert.deepEqual(group.series[1].shares,[.3,.8,.7,null]);
 assert.deepEqual(mixPeriodTotals(group.periods,group.series),[10,20,null,0]);
 assert.deepEqual(structureTrends({periods,pages},'26WK51')[1].series[0].counts,[10]);
+// An omitted date is zero orders. A missing count on a reported date stays unknown.
+const days=['2024-02-28','2024-03-01','2024-03-03'];
+const dayPages=Object.fromEntries(days.map((d,i)=>[d,pages[periods[i]]]));
+const dayBattery={periods:days,series:[{name:'80度',counts:[7,null,9],shares:[1,1,1]}]};
+const daily=structureTrends({periods:days,pages:dayPages},days[1],dayBattery,'day');
+assert.deepEqual(daily[0].periods,['2024-02-28','2024-02-29','2024-03-01']);
+assert.deepEqual(daily[0].series[0].shares,[.7,null,.2]);
+assert.deepEqual(mixPeriodTotals(daily[0].periods,daily[0].series),[10,0,20]);
+assert.deepEqual(daily[1].series[0].shares,[1,null,1]);
+assert.deepEqual(mixPeriodTotals(daily[1].periods,daily[1].series),[7,0,null]);
+assert.equal(days.length,3);
+assert.deepEqual(Object.keys(dayPages),days);
+assert.deepEqual(mixTrendPeriods(['26WK52','27WK02'],'week'),['26WK52','26WK53','27WK01','27WK02']);
+assert.deepEqual(mixTrendPeriods(['25WK52','26WK01'],'week'),['25WK52','26WK01']);
+assert.deepEqual(mixTrendPeriods(['25-12','26-03'],'month'),['25-12','26-01','26-02','26-03']);
+assert.deepEqual(mixTrendPeriods(['2024-01','2024-03'],'month'),['2024-01','2024-02','2024-03']);
 const assigned=optionColor('A','版本');
 assert.notEqual(assigned,optionColor('B','版本'));
 assert.equal(assigned,optionColor('A','版本'));
 assert.equal(optionColor('80度','电池包'),stackedTrendPalette[0]);
 assert.equal(optionColor('80 kWh','电池包'),optionColor('80度','电池包'));
 """
-        subprocess.run([shutil.which("node"), "-"], input=(palette + colors + series + totals + checks).encode("utf-8"),
+        subprocess.run([shutil.which("node"), "-"], input=(palette + colors + series + totals + checks).encode("utf-8"), cwd=ROOT,
                        check=True, capture_output=True)
 
     def test_trend_annotations_use_compact_markers_with_complete_details(self):
