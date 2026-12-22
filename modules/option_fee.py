@@ -346,7 +346,7 @@ class OptionFeeModule:
             normalized_title = compact_identifier(sheet.title)
             if "选配渗透率" not in normalized_title or "排名" in normalized_title or generation not in cards:
                 continue
-            if is_aggregate_generation(generation):
+            if getattr(sheet, "scope", "") == "combined" or is_aggregate_generation(generation):
                 # 品牌统计排除含 & 的组合代际及旧“总计/汇总”代际，避免与明细重复。
                 continue
             try:

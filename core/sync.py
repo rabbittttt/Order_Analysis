@@ -19,7 +19,7 @@ from .config import DISPLAY_CONFIG_KEYS, load_config
 from .data_paths import (SALES_SUMMARY, SalesSummaryRefreshing, database_versions, dynamic_log_directory,
                          is_input_workbook, order_workbooks)
 from .model_identity import PINNED_CAMPAIGN, STAGE_SOURCE_NAME, CampaignNotPublished, campaign_edition
-from .order_source import SourceError
+from .order_source import PublishedReport, SourceError
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_SECONDS = 60
@@ -122,6 +122,9 @@ def source_signature(source: Path, *, paths: list[Path] | None = None) -> dict:
     for path in paths:
         if campaign and path.name == STAGE_SOURCE_NAME:
             continue
+        if isinstance(path, PublishedReport):
+            entries.append([path.name, 0, path.saved_ns, 0])
+            continue
         if not path.is_file() or path.is_symlink():
             raise ValueError("Excel 输入必须是普通文件")
         stat = path.stat()
@@ -205,6 +208,9 @@ def copy_stable_inputs(source: Path, destination: Path, expected: dict) -> None:
             raise RuntimeError("小订与首销发布数据发生变化，请重试")
         (destination / PINNED_CAMPAIGN).write_bytes(campaign.payload)
     for name, size, *_ in expected["files"]:
+        if isinstance(selected[name], PublishedReport):
+            # The worker opens a single read snapshot and requires exactly this revision.
+            continue
         shutil.copy2(selected[name], destination / name)
         if (destination / name).stat().st_size != size:
             raise RuntimeError("Excel 快照复制不完整")

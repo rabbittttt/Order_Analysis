@@ -5,6 +5,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .order_source import PublishedReport
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,9 +29,9 @@ def is_input_workbook(filename: str) -> bool:
     return "销量数据汇总" not in name or name == SALES_SUMMARY.casefold()
 
 
-def order_workbooks(directory: Path, *, frozen: bool = False) -> list[Path]:
+def order_workbooks(directory: Path, *, frozen: bool = False, signature=None) -> list[Path | PublishedReport]:
     """Select once for live inputs. Worker snapshots are already resolved."""
-    from .order_source import ORDER_FILES, resolve_files
+    from .order_source import ORDER_FILES, frozen_reports, resolve_files
 
     paths = directory.iterdir() if frozen else resolve_files(directory, required=ORDER_FILES)
     workbooks = []
@@ -39,6 +44,8 @@ def order_workbooks(directory: Path, *, frozen: bool = False) -> list[Path]:
                 summary = path
         else:
             workbooks.append(path)
+    if frozen and signature:
+        workbooks.extend(frozen_reports(signature))
     if summary is not None:
         workbooks.append(summary)
     if not workbooks and not directory.is_dir():
@@ -47,16 +54,30 @@ def order_workbooks(directory: Path, *, frozen: bool = False) -> list[Path]:
 
 
 def database_versions(directory: Path, paths: list[Path]) -> dict:
-    """A DB materialization lives under its immutable per-file revision."""
-    return {p.name: p.parent.name for p in paths if p.parent != directory}
+    """Compare pinned report IDs and the legacy materialized file revisions."""
+    from .order_source import PublishedReport
+    return {p.name: p.version if isinstance(p, PublishedReport) else p.parent.name
+            for p in paths if isinstance(p, PublishedReport) or p.parent != directory}
 
 
 def verify_sales_summary(signature: dict) -> None:
     """Reject a sales replacement or DB revision change before publication."""
+    from .order_source import PublishedReport
+    from .model_identity import STAGE_SOURCE_NAME
     directory = Path(signature["directory"])
     live = order_workbooks(directory)
     if database_versions(directory, live) != signature.get("database_versions", {}):
         raise SalesSummaryRefreshing("订单预处理来源已变化，等待数据稳定后重新生成")
+    if any(isinstance(p, PublishedReport) for p in live):
+        previous = {row[0]: tuple(row[1:3]) for row in signature["files"]}
+        for p in live:
+            if isinstance(p, PublishedReport) or (signature.get("campaign") and p.name == STAGE_SOURCE_NAME):
+                continue
+            info = p.stat()
+            if previous.get(p.name) != (info.st_size, info.st_mtime_ns):
+                raise SalesSummaryRefreshing("混合来源已变化，等待重新生成")
+        if set(previous) != {p.name for p in live if not (signature.get("campaign") and p.name == STAGE_SOURCE_NAME)}:
+            raise SalesSummaryRefreshing("订单输入文件已变化，等待重新生成")
     expected = next((row for row in signature["files"] if row[0].casefold() == SALES_SUMMARY.casefold()), None)
     actual = None
     for path in live:

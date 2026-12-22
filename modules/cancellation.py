@@ -65,7 +65,7 @@ DAILY_HEADERS = {
     "daily_small": {"当日小订退", "当日小订退订", "当日小订后退订"},
     "cumulative_small": {"累计小订退", "累计小订退订"},
     "daily_total": {"当日退订数", "当日总退订数", "当日总退订", "当日总退"},
-    "daily_big": {"当日大定退", "当日大定退订", "当日大定退订数"},
+    "daily_big": {"当日大定退", "当日大定退订", "当日大定退订数", "当日大定后退订"},
     "conversion_rate": {"整体 - 小订转大定 %", "整体-小订转大定比例", "小订转大定比例", "小转大率"},
     "small_rate": {"整体 - 小订退 %", "整体-小订后退订%", "小订退订率"},
     "big_rate": {"整体 - 大定退 %", "整体-大定后退订%", "大定退订率"},
@@ -233,6 +233,27 @@ class CancellationModule:
     label = "小订节奏"
 
     def build(self, store: WorkbookStore, subject: Subject) -> Dashboard | None:
+        published = store.find_subject_sheets("小订退订", subject.name)
+        if published and hasattr(published[0][1], "subject_key"):
+            # Group by published identity, not the position of the sheet or date slices.
+            groups = {}
+            for item, sheet in published:
+                groups.setdefault((sheet.subject_key, sheet.phase), []).append((item, sheet))
+            pages, sources = {}, []
+            for group in groups.values():
+                sheet = group[0][1]
+                board = self._build_campaign(store, subject, published=group)
+                if board:
+                    view = board.views["day"]
+                    key = view["default_period"]
+                    if len(groups) > 1:
+                        key = f"{sheet.subject} · {sheet.phase_label or f'第{sheet.phase}期'} · {key}"
+                    pages[key] = next(iter(view["pages"].values()))
+                    sources.extend(board.sources)
+            if not pages:
+                return None
+            return Dashboard(self.id, subject.id, {"day": {"periods": list(pages),
+                             "default_period": next(reversed(pages)), "pages": pages}}, sources)
         campaigns = [r for r in generation_records(store.input_dir) if model_key(r["代际名"]) == model_key(subject.name) and r.get("二级代际名")]
         if not campaigns:
             return self._build_campaign(store, subject)
@@ -275,17 +296,27 @@ class CancellationModule:
         unique_sources = list({(s.file, s.sheet, s.note): s for s in sources}.values())
         return Dashboard(self.id, subject.id, {"day": {"periods": list(pages), "default_period": default_period, "pages": pages}}, unique_sources)
 
-    def _build_campaign(self, store, subject, parent=None, window=None):
+    def _build_campaign(self, store, subject, parent=None, window=None, published=None):
+        def lookup(suffix):
+            if published:
+                return next((pair for pair in published if suffix in pair[1].title), None)
+            return store.find_subject_sheet("小订退订", subject.name, suffix=suffix)
+
         small_mix = store.find_subject_sheet("小订选配比例", parent or subject.name, "day")
-        day = store.find_subject_sheet("小订退订", subject.name, suffix="_日度退订")
-        hourly = store.find_subject_sheet("小订退订", subject.name, suffix="_小订分时退订")
-        select = store.find_subject_sheet("小订退订", subject.name, suffix="_选配退订")
-        if not day or (not small_mix and not hourly):
+        if published:
+            small_mix = next((p for p in store.find_subject_sheets("小订选配比例", subject.name, "day")
+                              if getattr(p[1], "subject_key", None) == published[0][1].subject_key
+                              and p[1].phase == published[0][1].phase), None)
+        day = lookup("_日度退订")
+        hourly = lookup("_小订分时退订")
+        select = lookup("_选配退订")
+        if not day or (not published and not small_mix and not hourly):
             return None
 
         small_item, small_sheet = small_mix if small_mix else (day[0], None)
         cancel_item, day_sheet = day
-        small_source = SourceRef(small_item.path.name, small_sheet.title if small_sheet else hourly[1].title, "小订期间订单与留存")
+        origin = hourly if hourly and (published or not small_sheet) else small_mix or day
+        small_source = SourceRef(origin[0].path.name, origin[1].title, "小订期间订单与留存")
         day_source = SourceRef(cancel_item.path.name, day_sheet.title, "小订期间日度退订")
         hourly_source = SourceRef(hourly[0].path.name, hourly[1].title, "小订分时节奏") if hourly else None
         select_source = SourceRef(select[0].path.name, select[1].title, "选配维度退订") if select else None
@@ -301,7 +332,7 @@ class CancellationModule:
                 entry["orders"] += row["count"]
                 entry["cancel"] += row["cancel"]
 
-        parsed = parse_metric_sheet(small_sheet) if small_sheet else {}
+        parsed = parse_metric_sheet(small_sheet, numeric_metrics_only=bool(published)) if small_sheet else {}
         # 当分时退订表与小订节奏表的日期范围不重叠时，仍使用同日期的日度小订退订数，
         # 避免“小订期订单节奏”整段退订显示为 0。若分时数据存在，则优先使用分时口径。
         daily_rows = _parse_daily_retreat(day_sheet)
@@ -317,7 +348,9 @@ class CancellationModule:
             peers = [r for r in generation_records(store.input_dir) if model_key(r["代际名"]) == model_key(parent)]
             periods = [p for p in periods if start <= _campaign_day(p) <= end
                        and sum(str(r.get("小订开始日期") or "").split(" ")[0] <= _campaign_day(p) <= str(r.get("小订结束日期") or "").split(" ")[0] for r in peers) == 1]
-        if not periods:
+        if published:
+            periods = sorted(set(periods).union(hourly_by_period), key=_period_key)
+        elif not periods:
             periods = list(hourly_by_period)
         campaign = window or next((record for record in generation_records(store.input_dir)
                                    if model_key(record["代际名"]) == model_key(subject.name)
@@ -333,8 +366,15 @@ class CancellationModule:
             has_hourly = period_key in hourly_by_period
             totals = hourly_by_period.get(period_key, {})
             orders = totals["orders"] if has_hourly else metrics.get("小订", _metric(metrics, "净小订", 0))
-            cancel = totals.get("cancel", 0.0) if has_hourly else daily_cancel_by_period.get(period_key, 0.0)
-            retained = max(orders - cancel, 0)
+            if published and not has_hourly:
+                # A cancellation date cannot determine the retained orders of a purchase cohort.
+                retained = metrics.get("留存小订", metrics.get("净小订"))
+                if "小订" not in metrics or retained is None or not 0 <= retained <= orders:
+                    continue
+                cancel = orders - retained
+            else:
+                cancel = totals["cancel"] if has_hourly else daily_cancel_by_period.get(period_key, 0.0)
+                retained = max(orders - cancel, 0)
             rhythm_rows.append({
                 "period": period,
                 "stage_start": stage_start,
@@ -354,12 +394,15 @@ class CancellationModule:
         total_orders = sum(row["orders"] for row in rhythm_rows)
         total_retained = sum(row["retained"] for row in rhythm_rows)
         total_cancel = sum(row["cancel"] for row in rhythm_rows)
+        incomplete = published and (not rhythm_rows or len(rhythm_rows) != len(periods))
+        if incomplete:
+            total_orders = total_retained = total_cancel = None
         page = {
             "kpis": [
                 kpi("小订期累计", total_orders, "单", f"{len(rhythm_rows)}个自然日", "blue"),
                 kpi("累计留存小订", total_retained, "单", "小订期间", "green"),
                 kpi("累计退订", total_cancel, "单", "小订期间", "coral"),
-                kpi("阶段留存率", safe_rate(total_retained, total_orders) * 100, "%", "留存小订 / 小订", "purple"),
+                kpi("阶段留存率", None if incomplete else safe_rate(total_retained, total_orders) * 100, "%", "留存小订 / 小订", "purple"),
             ],
             "sections": [
                 section(
@@ -371,6 +414,8 @@ class CancellationModule:
                 ),
             ],
         }
+        if published and not rhythm_rows:
+            page["sections"].clear()
         if hourly_rows:
             hourly_meta = f"小订开启 {start_label} · 识别高峰时段与退订波动" if start_label else "识别高峰时段与退订波动"
             page["sections"].append(section(

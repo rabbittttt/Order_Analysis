@@ -197,7 +197,7 @@ def grain_from_sheet(name: str) -> str | None:
 
 
 
-_DATA_CACHE_VERSION = 4
+_DATA_CACHE_VERSION = 5
 
 
 def load_data_workbook(path: Path, cache_dir: Path | None = None, *, by_content=False):
@@ -1371,8 +1371,14 @@ class WorkbookStore:
         paths = [path for path in paths if path.name not in excluded]
         if not paths:
             LOGGER.warning("输入目录中没有找到 .xlsx 文件: %s", self.input_dir)
+        from .order_source import PublishedReport, load_reports
+        reports = load_reports(paths)
+        self.report_subjects = {compact_text(s.subject): s for book in reports.values() for s in book.worksheets}
         hits = 0
         for path in paths:
+            if isinstance(path, PublishedReport):
+                self.items.append(WorkbookItem(path=path, workbook=reports[path.name]))
+                continue
             try:
                 started = perf_counter()
                 workbook = (load_data_workbook(path, self.cache_dir, by_content=self.cache_by_content)
@@ -1530,7 +1536,7 @@ class WorkbookStore:
             for sheet in item.workbook.worksheets:
                 if not include_charts and "图表" in sheet.title:
                     continue
-                sheet_name = sheet_subject(sheet.title)
+                sheet_name = getattr(sheet, "subject", None) or sheet_subject(sheet.title)
                 if any(marker in keyword for marker in ("首销期订单节奏", "小订退订")):
                     from core.model_identity import generation_records, parent_generation
                     records = generation_records(self.input_dir)
@@ -1855,6 +1861,22 @@ def parse_metric_sheet(sheet: Any, *, numeric_metrics_only: bool = False,
     cached = _METRIC_SHEET_CACHE.get(sheet, {}).get(cache_key)
     if cached is not None:
         return cached
+    if hasattr(sheet, "mix_data"):
+        result = {}
+        for period, source in sheet.mix_data.items():
+            groups = {}
+            if include_structures:
+                for name, observations in source["structures"].items():
+                    if strict_options:
+                        groups[name] = observations
+                    else:
+                        visible = [{"label": r["label"], "count": r["count"], "share": r["share"]}
+                                   for r in observations if r["share"] is not None]
+                        if visible:
+                            groups[name] = visible
+            result[period] = {"metrics": source["metrics"], "structures": groups}
+        _METRIC_SHEET_CACHE.setdefault(sheet, {})[cache_key] = result
+        return result
     period_label = _daily_period if grain_from_sheet(sheet.title) == "day" else display_period
     headers = [period_label(sheet.cell(1, col).value, sheet.cell(1, col).number_format) for col in range(4, sheet.max_column + 1)]
     # File-level total/rolling aggregates are not shared calendar observations.

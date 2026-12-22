@@ -189,28 +189,34 @@ def raw_tables(
         (snapshot / "raw").mkdir()
         (snapshot / "workbooks").mkdir()
     for file_index, item in enumerate((*store.items, *additional_items)):
+        from core.order_source import PublishedReport
+        report = isinstance(item.path, PublishedReport)
+        export = []
         sheets = []
         for sheet in item.workbook.worksheets:
             if getattr(sheet, "sheet_state", "visible") != "visible":
                 continue
-            rows_by_index, occupied = {}, set()
-            # Normal Workbook cells already implement merged-cell semantics.
-            # Do not materialize every blank cell in a sparse styled rectangle.
-            for cell in sheet._cells.values():
-                if cell.value is None:
-                    continue
-                value = format_excel_cell(cell)
-                if value not in (None, ""):
-                    rows_by_index.setdefault(cell.row, {})[cell.column] = value
-                    occupied.add(cell.column)
-            columns = sorted(occupied)
-            rows = []
-            for _, values in sorted(rows_by_index.items()):
-                last_column = max(values)
-                rows.append([
-                    values.get(column, None if column > last_column else "")
-                    for column in columns
-                ])
+            if report:
+                rows = list(sheet.displayed())
+            else:
+                rows_by_index, occupied = {}, set()
+                # Normal Workbook cells already implement merged-cell semantics.
+                # Do not materialize every blank cell in a sparse styled rectangle.
+                for cell in sheet._cells.values():
+                    if cell.value is None:
+                        continue
+                    value = format_excel_cell(cell)
+                    if value not in (None, ""):
+                        rows_by_index.setdefault(cell.row, {})[cell.column] = value
+                        occupied.add(cell.column)
+                columns = sorted(occupied)
+                rows = []
+                for _, values in sorted(rows_by_index.items()):
+                    last_column = max(values)
+                    rows.append([
+                        values.get(column, None if column > last_column else "")
+                        for column in columns
+                    ])
             for block in split_parallel_blocks(sheet.title, rows):
                 block_rows = block["rows"]
                 # 首行是区块大标题（单值）、次行才是列名时，去掉冗余标题行让列名成为表头
@@ -221,6 +227,8 @@ def raw_tables(
                 ):
                     block_rows = block_rows[1:]
                 key = f"{file_index}|{len(sheets)}"
+                if report and snapshot is None:
+                    export.append((block["name"], block_rows))
                 payload = json.dumps({"rows": block_rows}, ensure_ascii=False, separators=(",", ":"))
                 if snapshot is None:
                     blocks[key] = b64gzip(payload)
@@ -235,7 +243,13 @@ def raw_tables(
                 })
         file_info = {"name": item.path.name, "sheets": sheets}
         workbook_key = f"{file_index}|xlsx"
-        if snapshot is not None:
+        if report:
+            file_info.update(workbook_key=workbook_key, report_revision=item.path.version)
+            if snapshot is None:
+                # Offline exports must be self contained. Dynamic downloads are built on request.
+                from core.report_export import workbook_bytes
+                blocks[workbook_key] = base64.b64encode(workbook_bytes(export)).decode("ascii")
+        elif snapshot is not None:
             # Keep the original bytes, including formulas, formatting and hidden sheets.
             if copy_raw_workbook(item.path, snapshot / "workbooks" / f"{file_index}.xlsx"):
                 file_info["workbook_key"] = workbook_key
@@ -274,7 +288,7 @@ def _build(input_dir, output_file, *, runtime_dir, source_signature, static, pub
     manifest_mode = config.get("build_manifest_mode", "compact")
     if manifest_mode not in {"compact", "full", "off"}:
         raise ValueError("config.json 的 build_manifest_mode 必须是 compact、full 或 off")
-    paths = order_workbooks(input_dir, frozen=source_signature is not None)
+    paths = order_workbooks(input_dir, frozen=source_signature is not None, signature=source_signature)
     if source_signature is None:
         # Capture inputs and calculation rules together with the results for later reuse.
         from core.sync import source_signature as input_signature

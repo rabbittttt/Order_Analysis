@@ -1,0 +1,158 @@
+"""Exercise the business-table path independently of the data producer."""
+import os
+from pathlib import Path
+import sqlite3
+from contextlib import closing
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from openpyxl import load_workbook
+from io import BytesIO
+
+from core.data_paths import order_workbooks, verify_sales_summary, SalesSummaryRefreshing
+from core.excel import WorkbookStore, parse_metric_sheet
+from core.order_reports import catalog, open_source
+from core.order_source import ORDER_FILES, PublishedReport, SourceError, database_path
+from core.report_export import workbook_bytes
+from core.sync import copy_stable_inputs, refresh_key, source_signature
+from modules.cancellation import _parse_daily_retreat, CancellationModule
+from modules.order_mix import _option_base
+from core.models import Subject
+
+
+# Intentionally omit unrelated tables. Discovery must only inspect the catalog.
+SQL = """
+CREATE VIEW op2_contract AS SELECT 2 AS major,0 AS minor;
+CREATE TABLE op2_head(file_name, report_id);
+CREATE TABLE op2_report(report_id,file_name,kind,revision,series_count,period_count,fact_count,saved_at,data_as_of);
+CREATE VIEW op2_current AS SELECT r.* FROM op2_head h JOIN op2_report r USING(report_id,file_name);
+CREATE TABLE op2_series(series_id,report_id,subject_key,scope,name,brand,phase,phase_label,grain,sort_no);
+CREATE TABLE op2_member(series_id,member_key,name);
+CREATE TABLE op2_period(series_id,period_no,period_key,start_at,end_at,status);
+CREATE TABLE op2_mix_item(series_id,item_no,role,dimension,label);
+CREATE TABLE op2_mix(series_id,item_no,period_no,quantity,share,stores,base_count);
+CREATE TABLE op2_cancel_version(series_id,period_no,version,cancel_rate);
+CREATE TABLE op2_cancel_day(series_id,period_no,small_cancel,order_cancel,cancelled,
+    small_cancel_cum,order_cancel_cum,cancelled_cum,small_share,conversion_rate,small_cancel_rate,
+    order_cancel_rate,cancel_rate);
+"""
+
+
+class PublishedInputTests(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.src = self.root / "shared" / "订单汇总"
+        self.src.mkdir(parents=True)
+        env = patch.dict(os.environ, ORDER_SOURCE_MODE="auto", ORDER_PREPROCESS_DB="")
+        env.start()
+        self.addCleanup(env.stop)
+        self.path = database_path(self.src)
+        self.path.parent.mkdir(parents=True)
+        self.db = sqlite3.connect(self.path)
+        self.addCleanup(self.db.close)
+        self.db.executescript(SQL)
+        for sid, kind, name, count in [(1,"small_mix", ORDER_FILES[0], 3), (2,"cancel",ORDER_FILES[3],1)]:
+            self.db.execute("INSERT INTO op2_report VALUES(?,?,?,?,1,1,?,'2026-12-02 01:00:00.000',"
+                            "'2026-12-02 00:00:00')", (sid, name, kind, str(sid)*32, count))
+            self.db.execute("INSERT INTO op2_head VALUES(?,?)", (name, sid))
+            self.db.execute("INSERT INTO op2_series VALUES(?,?,'gen:问界 M6 2026款','generation',"
+                            "'问界 M6 2026款','问界',0,NULL,'day',0)", (sid, sid))
+            self.db.execute("INSERT INTO op2_period VALUES(?,1,'2026-12-01','2026-12-01 00:00:00',"
+                            "'2026-12-02 00:00:00','observed')", (sid,))
+        self.db.executescript("""
+            INSERT INTO op2_mix_item VALUES(1,1,'kpi','小订',''),(1,2,'kpi','留存小订',''),(1,3,'option','版本','基础版');
+            INSERT INTO op2_mix VALUES(1,1,1,100,NULL,NULL,NULL),(1,2,1,90,NULL,NULL,NULL),(1,3,1,28,0.28,NULL,100);
+            INSERT INTO op2_cancel_day VALUES(2,1,3,7,10,3,7,10,NULL,NULL,NULL,NULL,NULL);
+        """)
+
+    def test_poll_and_auto_fallback(self):
+        for name in (ORDER_FILES[0], ORDER_FILES[0].replace(".xlsx","_2021-2025.xlsx"), ORDER_FILES[1]):
+            (self.src / name).touch()
+        with open_source(self.path) as conn:
+            trace = []
+            conn.set_trace_callback(trace.append)
+            self.assertEqual(len(catalog(conn)), 2)
+            self.assertFalse(any("op2_mix" in sql or "op2_series" in sql for sql in trace))
+            with self.assertRaises(sqlite3.OperationalError):
+                conn.execute("DELETE FROM op2_head")
+        chosen = {p.name:p for p in order_workbooks(self.src)}
+        self.assertEqual(set(chosen), {ORDER_FILES[0], ORDER_FILES[1], ORDER_FILES[3]})
+        self.assertIsInstance(chosen[ORDER_FILES[0]], PublishedReport)
+        self.assertEqual(chosen[ORDER_FILES[1]], self.src / ORDER_FILES[1])
+        with patch.dict(os.environ, ORDER_SOURCE_MODE="sqlite"), self.assertRaisesRegex(SourceError, "缺数据"):
+            order_workbooks(self.src)
+        with patch.dict(os.environ, ORDER_SOURCE_MODE="excel"), patch("sqlite3.connect", side_effect=AssertionError):
+            self.assertEqual(len(order_workbooks(self.src)), 3)
+
+    def test_frozen_and_download(self):
+        sig = source_signature(self.src)
+        frozen = self.root / "frozen"
+        frozen.mkdir()
+        copy_stable_inputs(self.src, frozen, sig)
+        self.assertFalse(list(self.root.rglob("*.xlsx")))
+        inputs = order_workbooks(frozen, frozen=True, signature=sig)
+        store = WorkbookStore(frozen)
+        self.addCleanup(store.close)
+        with patch("core.excel.load_workbook", side_effect=AssertionError):
+            store.load(paths=inputs)
+        small = store.find("小订选配比例").workbook.worksheets[0]
+        option = parse_metric_sheet(small)["2026-12-01"]["structures"]["版本"][0]
+        self.assertEqual((option["count"], option["share"]), (28, .28))
+        options = parse_metric_sheet(small, strict_options=True)["2026-12-01"]["structures"]["版本"]
+        self.assertEqual(_option_base("small", "版本", {}, options), (100, None, False))
+        day = store.find("小订退订").workbook.worksheets[0]
+        parsed = _parse_daily_retreat(day)[0]
+        self.assertEqual((parsed["daily"], parsed["big_daily"], parsed["total_daily"]), (3,7,10))
+        subject = Subject("test", "问界 M6 2026款", "generation", "问界")
+        board = CancellationModule().build(store, subject)
+        cards = next(iter(board.views["day"]["pages"].values()))["kpis"]
+        self.assertEqual([c["value"] for c in cards[:3]], [100,90,10])
+        self.db.execute("UPDATE op2_report SET revision=? WHERE report_id=1", ("a"*32,))
+        self.db.commit()
+        self.assertNotEqual(refresh_key(sig), refresh_key(source_signature(self.src)))
+        with self.assertRaises(SalesSummaryRefreshing):
+            verify_sales_summary(sig)
+        with self.assertRaises(SourceError):
+            WorkbookStore(frozen).load(paths=inputs)
+        # Already published bytes belong to the old report even after an upstream switch.
+        content = workbook_bytes([(day.title, day.displayed()), ("=name", [["=label"]])])
+        with closing(load_workbook(BytesIO(content))) as book:
+            self.assertEqual(int(book.active["D2"].value), 10)
+            self.assertEqual(book.worksheets[1]["A1"].data_type,"s")
+
+    def test_incomplete_publication_never_reads_shadow_excel(self):
+        (self.src / ORDER_FILES[0]).touch()
+        self.db.execute("DELETE FROM op2_mix WHERE item_no=1")
+        self.db.commit()
+        with self.assertRaisesRegex(ValueError, "不完整"):
+            WorkbookStore(self.src).load()
+        self.db.execute("DELETE FROM op2_report WHERE report_id=1")
+        self.db.commit()
+        with self.assertRaises(SourceError):
+            order_workbooks(self.src)
+
+    def test_renamed_member_and_explicit_group_without_ampersand(self):
+        self.db.execute("UPDATE op2_series SET name='原名' WHERE report_id=1")
+        self.db.execute("UPDATE op2_report SET saved_at='2026-12-02 02:00:00.000' WHERE report_id=2")
+        self.db.commit()
+        store = WorkbookStore(self.src)
+        self.addCleanup(store.close)
+        store.load()
+        self.assertEqual(store.items[0].workbook.worksheets[0].subject, "问界 M6 2026款")
+        self.db.execute("UPDATE op2_series SET name='问界 合并车型 2026款',scope='combined',"
+                        "subject_key='combined:example' WHERE report_id=1")
+        self.db.execute("INSERT INTO op2_member VALUES(1,'gen:问界 M6 2026款','旧名'),(1,'gen:other','成员二')")
+        self.db.commit()
+        from modules.overview import _members
+        fresh = WorkbookStore(self.src)
+        self.addCleanup(fresh.close)
+        fresh.load()
+        self.assertEqual(_members(fresh, "问界 合并车型 2026款"), ["问界 M6 2026款","成员二"])
+
+    def test_newer_contract_is_not_a_legacy_database(self):
+        self.db.executescript("DROP VIEW op2_contract; CREATE VIEW op2_contract AS SELECT 3 major,0 minor;")
+        with self.assertRaises(SourceError):
+            source_signature(self.src)

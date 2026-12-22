@@ -51,12 +51,17 @@ def _has_lock_orders(store, name):
 def catalog_subjects(store, subjects):
     records = generation_records(store.input_dir)
     result = []
+    declared = getattr(store, "report_subjects", {})
     for subject in subjects:
         item = subject.to_dict()
+        info = declared.get(compact_text(subject.name))
+        if info:
+            item["subject_key"] = info.subject_key
         if subject.type == "generation":
-            item["is_aggregate"] = is_aggregate_generation(subject.name)
+            item["is_aggregate"] = info.scope == "combined" if info else is_aggregate_generation(subject.name)
             item["has_lock_orders"] = _has_lock_orders(store, subject.name)
-        names = {model_key(name) for name in [subject.name, *aggregate_members(subject.name)]}
+        members = [m["name"] for m in info.members] if info else aggregate_members(subject.name)
+        names = {model_key(name) for name in [subject.name, *members]}
         events = set()
         for row in records:
             if subject.type == "brand" and subject.name != row.get("品牌"):
@@ -81,7 +86,10 @@ def catalog_subjects(store, subjects):
 def discover_subjects(store: WorkbookStore) -> list[Subject]:
     names: dict[str, str] = {"鸿蒙智行": "鸿蒙智行"}
     records = generation_records(store.input_dir)
-    for _, sheet_name in store.all_sheet_names():
+    logical = {item.path.name for item in store.items if hasattr(item.path, "version")}
+    for filename, sheet_name in store.all_sheet_names():
+        if filename in logical:
+            continue
         subject = parent_generation(sheet_subject(sheet_name), records)
         if subject and "图表" not in subject and subject not in {"Sheet1", "汇总"} and is_valid_subject_name(subject):
             clean = clean_text(subject)
@@ -99,10 +107,22 @@ def discover_subjects(store: WorkbookStore) -> list[Subject]:
                     if key not in names or (" " in value and " " not in names[key]):
                         names[key] = value
 
+    # Explicit business names can include subgenerations and exceed Excel's title limit.
+    declared = {}
+    for item in store.items:
+        for sheet in item.workbook.worksheets:
+            if not hasattr(sheet, "subject_key"):
+                continue
+            name = parent_generation(sheet.subject, records)
+            key = compact_text(name)
+            names[key] = name
+            declared[key] = sheet
     subjects = []
     for name in names.values():
-        kind = subject_type(name)
-        subjects.append(Subject(subject_id(name, kind), name, kind, subject_parent(name, kind)))
+        meta = declared.get(compact_text(name))
+        kind = (meta.scope if meta.scope in ("brand", "group") else "generation") if meta else subject_type(name)
+        parent = meta.brand if meta and kind == "generation" and meta.brand else subject_parent(name, kind)
+        subjects.append(Subject(subject_id(name, kind), name, kind, parent))
     rank = {"group": 0, "brand": 1, "generation": 2}
 
     def sort_key(item: Subject) -> tuple:

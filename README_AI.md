@@ -39,7 +39,7 @@ class XxxModule:
 - 销量预测已迁至同级独立项目。订单入口仅构建订单模块，不注册销量预测、不刷新预测汇总、不输出预测 HTML 或 forecast_assets。两边使用独立文件，禁止跨项目 import、软链接或代码自动同步。
 - 预测专属模块、工具、计算脚本、模板分支和回归测试已从本仓库移除，不保留停用副本。公共阶段身份读取仍用于小订、首销实际节奏；不得因整理表同时供预测使用而删除订单仍依赖的读取逻辑。
 - 本仓库仅维护订单分析。旧 `销量规律/` 目录及其专属日历、测试引用已移除；维护和 Git 发布范围均为订单分析项目根目录的 Git 仓库。
-- `core/order_source.py` 按 `ORDER_SOURCE_MODE` 选择订单结果。静态和动态生成都从 `core/data_paths.order_workbooks` 取路径。不要用输入目录拼接文件名，数据库工作簿实际在版本缓存中。同步快照已冻结，读取时不得再次选源。详见 README.md。
+- `core/order_source.py` 按 `ORDER_SOURCE_MODE` 选择订单结果。静态和动态生成都从 `core/data_paths.order_workbooks` 取路径。不要用输入目录拼接文件名。旧库工作簿在版本缓存中，新库使用 PublishedReport 固定版本并经 core/order_reports.py 和 core/report_views.py 只读查询。后台快照只复制实际文件，新库读取前后核对版本，不允许在处理中途重新选源。详见 README.md。
 - 输入由 `core/data_paths.py` 默认选择 `../工作台数据/shared/订单汇总`；`--input`、`ORDER_DASHBOARD_INPUT` 可明确指定目录，显式 `SHARED_DATA_ROOT` 仍支持。缺失时不回退项目旧副本。后台每 60 秒检查，九类报表中任一份的 Excel 修改时间、库内文件版本或小订首销发布修订变化，再确认稳定 60 秒后由独立进程计算，前台每 15 秒同步版本；详见 SERVER.md。共享输入只读。动态命令行和同步任务使用 publish_only=True，在 runtime/.cache/excel 按文件内容复用解析结果。修改工作簿解析语义或缓存格式时需递增 core/excel.py 的 _DATA_CACHE_VERSION。
 - 共享订单输入的阶段身份从 `database/vehicle-config/campaigns/campaigns.sqlite3` 只读当前已发布版本，首次使用须先发布。生成期间固定同一版本，自动批次复制该版本为“小订首销发布.json”。`VEHICLE_CONFIG_CAMPAIGN_SNAPSHOT` 可显式指定 JSON，`VEHICLE_CONFIG_CAMPAIGN_DB` 可指定车型配置数据库。自定义订单目录支持其本地固定版或历史整理表。`鸿蒙智行销量数据汇总.xlsx` 作为只读底表随批次发布，供查询和下载。
 
@@ -52,7 +52,7 @@ class XxxModule:
 - 底表统一在“底表中心”查看；看板来源抽屉只负责跳转定位，底表中心负责搜索与 CSV 导出。
 - 原始数值、百分数和日期的显示必须读取单元格 `number_format`，不要在底表渲染中写死小数位或日期格式。
 - SKU 的 TOP200 周度累计锁单占比、配置组合热力图保留全部历史列，首次显示时滚动到最右侧；切换组合后保留用户已拖动的位置。热力图本身负责横、竖滚动，横向滚动条始终位于卡片可见内容底部，不能放到200行之后再由外层裁切。主销 SKU 排行分列展示原表的版本中文名称、外饰、内饰和轮毂套件。
-- 底表中心“导出当前数据”由后台导出当前筛选的全部 CSV；“导出整个 Excel”下载当前页面所属批次的原始 XLSX，保留全部 Sheet、格式和公式。默认动态生成按 Sheet 直接写入当前批次，并复制原始 XLSX。离线 HTML、完整的 build() 返回值和启用的构建清单继续使用嵌入式 raw_blocks。动态运行、外置数据和发布契约见 SERVER.md。
+- 底表中心“导出当前数据”由后台导出当前筛选的全部 CSV；“导出整个 Excel”下载当前页面所属批次的原始 XLSX，保留全部 Sheet、格式和公式。默认动态生成按 Sheet 直接写入当前批次，有原始 XLSX 时复制原文件。新库只保留逻辑底表，按请求从已发布快照生成下载。离线 HTML、完整的 build() 返回值和启用的构建清单继续使用嵌入式 raw_blocks。动态运行、外置数据和发布契约见 SERVER.md。
 
 ## 修改后必做
 

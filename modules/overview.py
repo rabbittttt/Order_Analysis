@@ -100,6 +100,11 @@ def _rolling_comparison(series, metric, windows, length):
             "direction": "up" if delta > 0 else "down" if delta < 0 else "flat"}
 
 
+def _members(store, name):
+    info = getattr(store, "report_subjects", {}).get(compact_text(name))
+    return [row["name"] for row in info.members] if info else aggregate_members(name)
+
+
 def _detail_model_names(store):
     return {
         subject_name
@@ -107,7 +112,7 @@ def _detail_model_names(store):
         if "图表" not in sheet_name
         and (subject_name := sheet_subject(sheet_name))
         and subject_type(subject_name) == "generation"
-        and not is_aggregate_generation(subject_name)
+        and not is_aggregate_generation(subject_name) and not _members(store, subject_name)
     }
 
 
@@ -450,7 +455,7 @@ def _lock_child_names(store, subject, grain):
             if "图表" in sheet_name or grain_from_sheet(sheet_name) != grain:
                 continue
             subj = sheet_subject(sheet_name)
-            if not subj or is_aggregate_generation(subj):
+            if not subj or is_aggregate_generation(subj) or _members(store, subj):
                 continue
             if subject.type == "group" and subj in BRAND_ORDER:
                 names.add(subj)
@@ -705,7 +710,7 @@ def _brief_inputs(store, subject, grain, series, rolling_models):
                   if not aggregate_members(name) and
                   (subject.type == "group" or subject_parent(name, "generation") == subject.name)}
     else:
-        models = {name: {} for name in aggregate_members(subject.name)}
+        models = {name: {} for name in _members(store, subject.name)}
 
     def read(name, metric, series):
         found = store.find_subject_sheet(_BRIEF_SHEETS[metric], name, grain)
@@ -806,7 +811,7 @@ class OverviewModule:
     label = "订单总览"
 
     def build(self, store: WorkbookStore, subject: Subject) -> Dashboard | None:
-        members = aggregate_members(subject.name)
+        members = _members(store, subject.name)
         power_breakdown = subject.type in ("group", "brand")
         dimension = "动力" if power_breakdown else "版本"
         daily_series = {}

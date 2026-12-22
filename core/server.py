@@ -35,6 +35,7 @@ SERVICE_SOURCE_FILES = (
     "server.py", "main.py", "requirements.txt", "core/revision.py", "core/server.py",
     "core/annotations.py", "core/sync.py", "core/config.py", "core/renderer.py",
     "core/web_shell.py", "core/data_paths.py", "core/order_source.py",
+    "core/order_reports.py", "core/report_views.py", "core/report_export.py",
 )
 # Keep the running process identity fixed even when a newer release is written.
 SERVICE_FINGERPRINT = hashlib.sha256(
@@ -571,6 +572,14 @@ def create_app(
         file: int = Query(default=0, ge=0),
     ):
         source = store.raw_file(dataset, file)
+        if source.get("report_revision"):
+            from core.report_export import workbook_bytes
+            tables = ((s["name"], store.rows(dataset, file, i)) for i, s in enumerate(source["sheets"]))
+            return Response(workbook_bytes(tables),
+                            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            headers={"Cache-Control": "no-store",
+                                     "Content-Disposition": "attachment; filename*=UTF-8''" +
+                                     quote(safe_filename(source["name"]))})
         return FileResponse(
             store.dataset_file(dataset, "workbooks", f"{file}.xlsx"),
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

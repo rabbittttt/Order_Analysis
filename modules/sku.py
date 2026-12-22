@@ -167,7 +167,9 @@ class SkuModule:
                 for row in cumulative_rows if len(row["values"]) > index
             }
             coverage_80 = "-"
-            for row in cumulative_rows:
+            for position, row in enumerate(cumulative_rows, 1):
+                if hasattr(sku_sheet, "sales_ranks") and row["label"] != f"TOP{position}":
+                    break
                 value = row["values"][index]
                 if value is None:
                     break  # An unknown earlier rank might already cross 80%.
@@ -190,16 +192,16 @@ class SkuModule:
         latest_metrics = period_metrics(latest_index)
         previous_metrics = period_metrics(latest_index - 1) if latest_index > 0 else [None] * 4
 
+        ranks = getattr(sku_sheet, "sales_ranks", {})
         latest_sku_rows = sorted(
             sku_rows,
-            key=lambda row: row["values"][latest_index] or 0,
-            reverse=True,
+            key=lambda row: (ranks.get(row["code"]) or math.inf, -(row["values"][latest_index] or 0)),
         )
         ranking_rows = [
-            [index, row["code"], row["version"], row["exterior"], row["interior"], row["wheel"],
+            [ranks.get(row["code"], index), row["code"], row["version"], row["exterior"], row["interior"], row["wheel"],
              row["values"][latest_index] if len(row["values"]) > latest_index else 0]
             for index, row in enumerate(latest_sku_rows, start=1)
-            if row["values"][latest_index] is not None
+            if row["values"][latest_index] is not None or ranks.get(row["code"]) is not None
         ]
         tail_rows = [
             {

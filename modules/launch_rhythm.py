@@ -127,8 +127,11 @@ class LaunchRhythmModule:
             phases = []
             for index, (item, sheet) in enumerate(matches, start=1):
                 phase_number = _phase_number(sheet.title)
-                campaign_label = stage_label(sheet_subject(sheet.title), subject.name)
+                campaign_label = getattr(sheet, "phase_label", "") or stage_label(sheet_subject(sheet.title), subject.name)
                 hourly = next((found for found in hourly_matches if sheet_subject(found[1].title) == sheet_subject(sheet.title)), None) if campaign_label else self._matching_hourly(hourly_matches, phase_number, len(matches))
+                if hasattr(sheet, "subject_key"):
+                    hourly = next((found for found in hourly_matches
+                                   if found[1].subject_key == sheet.subject_key and found[1].phase == sheet.phase), None)
                 phase = self._build_phase(item, sheet, phase_number or index, hourly, len(matches) > 1 or phase_number is not None, campaign_label, grain=grain)
                 if phase:
                     phases.append(phase)
@@ -145,6 +148,18 @@ class LaunchRhythmModule:
             selectors = ["全部阶段", *[phase["selector_label"] for phase in phases]]
             views[grain] = {"periods": selectors, "default_period": phases[-1]["selector_label"], "pages": pages}
 
+        if not views and hourly_matches and hasattr(hourly_matches[0][1], "subject_key"):
+            pages = {}
+            for item, sheet in hourly_matches:
+                rows, start = _read_hourly(sheet)
+                if rows:
+                    src = SourceRef(item.path.name, sheet.title, "分时首销节奏")
+                    sources.append(src)
+                    key = f"{sheet.phase_label or f'第{sheet.phase}期'} · {start}"
+                    pages[key] = {"kpis": [], "sections": [
+                        section("launch_hourly", "分时首销节奏", rows, start, source=src)]}
+            if pages:
+                views["hour"] = {"periods": list(pages), "default_period": next(reversed(pages)), "pages": pages}
         unique_sources: list[SourceRef] = []
         seen = set()
         for source in sources:

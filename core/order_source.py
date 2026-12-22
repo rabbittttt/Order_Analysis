@@ -1,11 +1,12 @@
 """Read order-preprocess workbooks without changing the shared input directory.
 
 The five applications ship independently. This module has no sibling-project
-dependencies. The cell table (not the lossy block subset) is authoritative.
+dependencies. Legacy files use cell. Published business reports use the op2_current catalog.
 """
 from __future__ import annotations
 
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -15,6 +16,8 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
+
+from .order_reports import catalog, open_source
 
 APP_ID = "orderiq"
 ORDER_FILES = tuple(f"鸿蒙智行{name}.xlsx" for name in (
@@ -28,6 +31,63 @@ _NAMES.update({key.removeprefix("鸿蒙智行"): value for key, value in _NAMES.
 
 class SourceError(RuntimeError):
     """No usable snapshot. The caller must not replace published data."""
+
+
+@dataclass(frozen=True)
+class PublishedReport:
+    """A logical report, never a filesystem path. Pin by revision across workers."""
+    name: str
+    database: Path
+    version: str
+    saved_ns: int
+
+    @classmethod
+    def from_record(cls, db, row):
+        saved = datetime.fromisoformat(row["saved_at"]).replace(tzinfo=timezone(timedelta(hours=8)))
+        version = f"op2:{row['report_id']}:{row['revision']}"
+        return cls(row["file_name"], db, version, round(saved.timestamp() * 1000) * 1_000_000)
+
+
+def frozen_reports(signature):
+    versions = signature.get("database_versions", {})
+    for name, _, saved_ns, *_ in signature.get("files", ()):
+        version = versions.get(name, "")
+        if version.startswith("op2:"):
+            yield PublishedReport(name, database_path(signature["directory"]), version, saved_ns)
+
+
+def load_reports(paths):
+    selected = [p for p in paths if isinstance(p, PublishedReport)]
+    if not selected:
+        return {}
+    from .report_views import report_view
+    db = selected[0].database
+    books = {}
+    with open_source(db) as conn:
+        current = catalog(conn) or {}
+        for ref in selected:
+            row = current.get(ref.name)
+            if not row or ref != PublishedReport.from_record(db, row):
+                raise SourceError(f"{ref.name} 报表已变更，等待下次刷新")
+            books[ref.name] = report_view(conn, row)
+    # Independently published reports can straddle a display-name change.
+    # Use the latest name for a stable key and fail closed on ambiguous aliases.
+    from .excel import compact_text
+    names, keys = {}, {}
+    for ref in sorted(selected, key=lambda entry: entry.saved_ns):
+        for sheet in books[ref.name].worksheets:
+            names[sheet.subject_key] = sheet.subject
+    for book in books.values():
+        for sheet in book.worksheets:
+            name = names[sheet.subject_key]
+            if keys.setdefault(compact_text(name), sheet.subject_key) != sheet.subject_key:
+                raise SourceError(f"主体 {name} 对应不同业务编码，请核对映射")
+            sheet.title = name + sheet.title[len(sheet.subject):]
+            sheet.subject = name
+            for member in sheet.members:
+                member["name"] = names.get(member["member_key"], member["name"])
+        book.sheetnames = [s.title for s in book.worksheets]
+    return books
 
 
 def mode():
@@ -194,6 +254,17 @@ def resolve_files(directory, *, required=(), cache_dir=None, only=None):
                 with closing(sqlite3.connect(db.as_uri()+"?mode=ro", uri=True, timeout=1)) as conn:
                     conn.execute("PRAGMA query_only=ON")
                     conn.execute("BEGIN")
+                    current = catalog(conn)
+                    if current is not None:
+                        # A published report owns its full timeline. Only absent families
+                        # retain their original Excel selection, including archives.
+                        provided = set(current).intersection(families)
+                        if selected == "sqlite" and (missing := missing_names(provided, required)):
+                            raise SourceError("缺数据：" + "、".join(missing))
+                        files = {k: p for k, p in files.items() if family(p.name) not in provided}
+                        for name in provided:
+                            files[name.casefold()] = PublishedReport.from_record(db, current[name])
+                        return sorted(files.values(), key=lambda p: p.name)
                     records = _latest(conn, families)
                     if selected == "sqlite":
                         missing = missing_names(records, required)

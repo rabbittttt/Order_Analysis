@@ -46,8 +46,9 @@ def log_import_issues(store: WorkbookStore, subjects: list[Subject], dashboards:
             if "图表" in sheet.title:
                 continue
             # Inspect populated cells only, preserving the previous 80-row diagnostic window.
-            numeric = sum(1 for cell in sheet._cells.values() if cell.row <= 80
-                          and isinstance(cell.value, (int, float)) and not isinstance(cell.value, bool))
+            values = ((v for row in sheet.rows[:80] for v in row) if hasattr(sheet, "subject_key")
+                      else (c.value for c in sheet._cells.values() if c.row <= 80))
+            numeric = sum(1 for v in values if isinstance(v, (int, float)) and not isinstance(v, bool))
             rows, cols = sheet.max_row, sheet.max_column
             if numeric == 0:
                 status = "无数值数据"

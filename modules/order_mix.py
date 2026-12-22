@@ -61,6 +61,18 @@ def _option_base(kind, dimension, metrics, options):
                    and (count is None or share is None or abs(count - base * share) <= .5 + base * .00005)
                    for count, share in measured)
 
+    if any("base_count" in r for r in options):
+        # Published denominators may differ from the KPI or the sum of versions.
+        bases = {(r["base_count"], r["basis"]) for r in options}
+        if len(bases) != 1:
+            return None, None, False
+        base, basis = next(iter(bases))
+        if base is None or base <= 0:
+            return None, basis, False
+        complete = (dimension in _SINGLE_CHOICE and all(c is not None for c, _ in measured)
+                    and sum(c for c, _ in measured) == base and matches(base))
+        return base, basis, complete
+
     if (dimension in _SINGLE_CHOICE and len(measured) == len(options)
             and all(count is not None and share is not None for count, share in measured)):
         total = sum(count for count, _ in measured)
