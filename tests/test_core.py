@@ -805,6 +805,15 @@ class SubjectParsingTests(unittest.TestCase):
         self.assertTrue(is_valid_subject_name("尊界 S800 2025款"))
         self.assertFalse(is_valid_subject_name("尊界交车锁单"))
 
+    def test_beta_is_a_distinct_order_generation(self):
+        for name in ("尊界 V800 Beta 2026款", "享界 S9 2026款（BETA）", "尚界 Z7 2026款beta",
+                     "问界 M7 2026款_Beta", "问界 M7 2026款-BETA", "智界 R7(Beta)"):
+            with self.subTest(name=name):
+                self.assertEqual(sheet_subject(name + "by月"), name)
+                self.assertTrue(is_valid_subject_name(name))
+                self.assertEqual(subject_type(name), "generation")
+        self.assertFalse(is_valid_subject_name("尊界交车锁单Beta"))
+
     def test_generation_is_discovered_from_sheet_prefix(self):
         name = sheet_subject("问界 M6 2026款by周")
         self.assertEqual(name, "问界 M6 2026款")

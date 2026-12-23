@@ -134,6 +134,9 @@ def sheet_subject(name: str) -> str:
     ]
     for pattern in patterns:
         value = re.sub(pattern, "", value, flags=re.IGNORECASE)
+    # A trailing BETA tag belongs to the generation, even after "_" or "-".
+    if re.search(r"[_\-—]\s*(?:BETA|\(BETA\)|（BETA）)(?:总计|汇总|合计)?$", value, re.I):
+        return value
     # Generic analysis sheets may append a free-form suffix. Keep the suffix as
     # the analysis name while resolving the sheet back to its known group,
     # brand, or generation subject.
@@ -172,12 +175,17 @@ def is_aggregate_generation(name: str) -> bool:
     return "&" in value or value.endswith(("总计", "汇总", "合计"))
 
 
+def generation_code(name: str) -> str:
+    """Validate the vehicle code independently of a trailing BETA tag."""
+    return re.sub(r"[_\-—]?(?:BETA|\(BETA\)|（BETA）)(?=(?:总计|汇总|合计)?$)", "", compact_text(name), flags=re.I)
+
+
 def subject_type(name: str) -> str:
     if compact_text(name) == "鸿蒙智行":
         return "group"
     if re.search(r"20\d{2}\s*款", name):
         return "generation"
-    if re.fullmatch(r"[\u4e00-\u9fff]{1,3}界[A-Za-z0-9]+(?:[&+/][A-Za-z0-9]+)*(?:[\u4e00-\u9fff]{1,8})?", compact_text(name)):
+    if re.fullmatch(r"[\u4e00-\u9fff]{1,3}界[A-Za-z0-9]+(?:[&+/][A-Za-z0-9]+)*(?:[\u4e00-\u9fff]{1,8})?", generation_code(name)):
         return "generation"
     return "brand"
 
@@ -197,7 +205,7 @@ def grain_from_sheet(name: str) -> str | None:
 
 
 
-_DATA_CACHE_VERSION = 5
+_DATA_CACHE_VERSION = 6
 
 
 def load_data_workbook(path: Path, cache_dir: Path | None = None, *, by_content=False):

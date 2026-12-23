@@ -28,6 +28,10 @@ const names = [
 const subjects = names.map((name, index) => ({id: String(index), name, parent: name.slice(0, 2), type: 'generation'}));
 
 const actual = select({subjects});
+const betaSubjects = ['问界 M7 2026款', '问界 M7 2026款BETA', '享界 S9 2026款（beta）', '尊界 V800 2026款-Beta']
+  .map(name => ({name, type: 'generation', parent: name.slice(0, 2)}));
+assert.deepStrictEqual(select({subjects: betaSubjects}), ['问界 M7 2026款']);
+assert.strictEqual(betaSubjects.length, 4, 'quick links must not remove BETA from the subject selector');
 const sameModel = [
   {name:'问界 M8 2026款',type:'generation',parent:'问界',has_lock_orders:true},
   {name:'问界 M8 2027款',type:'generation',parent:'问界',has_lock_orders:false},
