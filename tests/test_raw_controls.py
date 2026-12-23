@@ -22,16 +22,16 @@ class RawControlsTests(unittest.TestCase):
         from playwright.sync_api import sync_playwright
         from core.server import create_app
 
-        header = ["品牌", "车型", "渠道", "金额"]
-        matches = [["甲牌", "甲车", "门店", f"{i * 5 + .5:,.1f}"] for i in range(1, 212)]
+        header = ["指标", "车型", "渠道", "金额"]
+        matches = [["净大定", "甲车", "门店", f"{i * 5 + .5:,.1f}"] for i in range(1, 212)]
         # All three larger values are on page two, each excluded by a different condition.
-        rows = [header, *matches, ["甲牌", "甲车", "线上", "1,200.7"],
-                ["甲牌", "乙车", "门店", "1,300.8"], ["乙牌", "甲车", "门店", "1,400.9"]]
+        rows = [header, *matches, ["净大定", "甲车", "线上", "1,200.7"],
+                ["净大定", "乙车", "门店", "1,300.8"], ["留存大定", "甲车", "门店", "1,400.9"]]
         catalog = {
             "meta": {"generated_at": "2026-01-01T00:00:00"}, "config": load_config(ROOT / "config.json"),
             "subjects": [{"id": "test", "name": "样例", "type": "group", "modules": ["raw"]}],
-            "raw_files": [{"name": "样例.xlsx", "sheets": [
-                {"name": "金额", "total_rows": len(rows), "total_cols": len(header)}]}],
+            "raw_files": [{"name": "净大定&原表.xlsx", "sheets": [
+                {"name": "净大定by天", "total_rows": len(rows), "total_cols": len(header)}]}],
         }
         blocks = {"0|0": b64gzip(json.dumps({"rows": rows}))}
         with TemporaryDirectory(prefix="raw-controls-") as folder, sync_playwright() as pw:
@@ -81,24 +81,35 @@ class RawControlsTests(unittest.TestCase):
 
         amounts = frame.locator('#rawTable td[data-raw-col="3"]')
         expect(amounts.first).to_have_text("5.5")
+        expect(frame.locator("#rawSheet option:checked")).to_have_text("净大定by天")
+        expect(frame.locator('#rawTable td[data-raw-col="0"]').first).to_have_text("净大定")
+        frame.locator("#rawSearch").fill("留存大定")
+        expect(amounts).to_have_count(1)
+        expect(amounts.first).to_have_text("1,400.9")
+        frame.locator("#clearRawSearch").click()
+        expect(amounts.first).to_have_text("5.5")
         frame.locator("#rawFullscreen").click()
         expect(frame.locator("html.raw-fullscreen")).to_have_count(1)
+        expect(frame.locator("#rawFile option:checked")).to_have_text("净大定&原表.xlsx")
         expect(frame.locator(".topbar")).to_be_hidden()
         expect(frame.locator(".module-bar")).to_be_hidden()
         open_column(3)
         frame.locator('#rawColumnMenu [data-sort="desc"]').click()
         expect(amounts.first).to_have_text("1,400.9")
-        for index, value, first in [(0, "甲牌", "1,300.8"), (1, "甲车", "1,200.7")]:
+        for index, value, first in [(0, "净大定", "1,300.8"), (1, "甲车", "1,200.7")]:
             open_column(index)
+            frame.locator("#rawValueSearch").fill(value)
+            expect(frame.locator("#rawValues label")).to_have_count(1)
             frame.locator("#rawValues label", has_text=value).locator("input[type=checkbox]").check()
             frame.locator("#rawApplyFilter").click()
             expect(amounts.first).to_have_text(first)
+            expect(frame.locator("#rawRuleList")).to_contain_text(value)
         open_column(2)
         frame.locator('#rawColumnMenu [data-mode="contains"]').click()
         frame.locator("#rawValueSearch").fill("店")
         frame.locator("#rawApplyFilter").click()
         expect(amounts.first).to_have_text("1,055.5")
-        frame.locator("#rawSearch").fill("门店")
+        frame.locator("#rawSearch").fill("净大定")
         expect(amounts.first).to_have_text("1,055.5")
         if dynamic:
             frame.locator("#rawNext").click()

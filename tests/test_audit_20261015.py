@@ -32,7 +32,7 @@ const DATA={raw_files:['旧文件','当前文件'].map(name=>({name:name+'.xlsx'
 const doc={querySelectorAll:()=>[],body:{appendChild(){}},createElement:()=>({click(){downloads.push({name:this.download,csv:blobs.get(this.href).parts.join('')})},remove(){}})};
 class FakeBlob{constructor(parts){this.parts=parts}}
 const urls={createObjectURL:blob=>{const key='url'+blobs.size;blobs.set(key,blob);return key},revokeObjectURL(){}};
-const api=new Function('$','document','state','DATA','RAW_BLOCKS','decompressJson','esc','renderRawTable',
+const api=new Function('$','document','state','DATA','RAW_BLOCKS','decompressJson','escapeHtml','renderRawTable',
  'applyRawFrozenColumns','syncUrl','Blob','URL','showToast','setTimeout',
  'const DYNAMIC=false;'+source.slice(begin,end)+filter+'\n'+source.slice(exportBegin,exportEnd)+
  ';return {renderRaw,cache:()=>({rows:rawRowsCache,key:rawRowsKey})};')($,doc,state,DATA,
@@ -69,7 +69,7 @@ const api=new Function('$','document','state','DATA','RAW_BLOCKS','decompressJso
         result = self.js(r'''
 const begin=source.indexOf('  function rawCellIsData'),end=source.indexOf('  function applyRawFrozenColumns',begin);
 const render=source.slice(source.indexOf('  function renderRawTable'),source.indexOf('  async function exportRaw('));
-const api=new Function('fmt','esc',source.slice(begin,end)+render+';return {rawTitleColumnCount,renderRawTable};')(String,String);
+const api=new Function('escapeHtml',source.slice(begin,end)+render+';return {rawTitleColumnCount,renderRawTable};')(String);
 const rows=Array.from({length:150000},()=>['测试车',12]);rows[rows.length-1]=['尾行',3,0];
 const count=api.rawTitleColumnCount(rows),html=api.renderRawTable(rows);
 console.log(JSON.stringify({titleColumns:count,rows:(html.match(/<tr>/g)||[]).length,lastColumn:html.includes('data-raw-col="2"')}));
@@ -80,7 +80,7 @@ console.log(JSON.stringify({titleColumns:count,rows:(html.match(/<tr>/g)||[]).le
         result = self.js(r'''
 const begin=source.indexOf('  function rawCellIsData'),end=source.indexOf('  function applyRawFrozenColumns',begin);
 const render=source.slice(source.indexOf('  function renderRawTable'),source.indexOf('  async function exportRaw('));
-const api=new Function('fmt','esc',source.slice(begin,end)+render+';return {rawTitleColumnCount,renderRawTable};')(String,String);
+const api=new Function('escapeHtml',source.slice(begin,end)+render+';return {rawTitleColumnCount,renderRawTable};')(String);
 console.log(JSON.stringify({width:api.rawTitleColumnCount([]),html:api.renderRawTable([])}));
 ''')
         self.assertEqual(result, {'width': 0, 'html': '<table class="data-table"><tbody></tbody></table>'})

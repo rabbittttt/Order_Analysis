@@ -1,27 +1,19 @@
-// Local, offline end-to-end UX audit. Run from the repository root.
-// UI_AUDIT_FINAL=1 tests the official generated page; otherwise rebuild a preview
-// from the immutable audit baseline and current templates (same data, new UI).
+// Audit the static report by default. --build-only creates a separate preview from its snapshot.
 const fs=require('fs'),path=require('path'),assert=require('assert'),{pathToFileURL}=require('url');
 const root=path.resolve(__dirname,'..');
-const templates=path.join(root,'templates');
-const output=path.join(root,'analysis_outputs/ui_ux_audit_20260922');
-const baseline=path.join(output,'baseline.html'),preview=path.join(output,'preview.html');
-const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(root,'.test_runtime/node_modules/playwright'));
-function buildPreview(){
- const original=fs.readFileSync(baseline,'utf8'),data=original.match(/window.DASHBOARD_DATA_B64="([^"]+)"/)[1],
- raw=original.match(/window.DASHBOARD_RAW_B64=([\s\S]*?);<\/script>/)[1],
- logo=original.match(/class="brand-mark" src="([^"]+)"/)[1];
- let html=fs.readFileSync(path.join(templates,'dashboard.html'),'utf8');
- const values={__DASHBOARD_CSS__:fs.readFileSync(path.join(templates,'dashboard.css'),'utf8'),
- __DASHBOARD_DATA__:data,__DASHBOARD_RAW__:raw,__BRAND_LOGO__:logo,
- __DASHBOARD_BLOCKS__:original.match(/window.DASHBOARD_BLOCKS_B64=([\s\S]*?);<\/script>/)?.[1]||'{}',
- __DASHBOARD_JS__:fs.readFileSync(path.join(templates,'dashboard.js'),'utf8')};
- for(const [key,value] of Object.entries(values))html=html.replace(key,()=>value);
- fs.writeFileSync(preview,html);
+const output=path.resolve(process.env.ORDER_AUDIT_DIR||path.join(root,'audit','界面验收','ux'));
+const file=require('./static_report.cjs')();
+if(!fs.existsSync(file))throw new Error('找不到待检查的静态网页 '+file);
+if(process.argv.includes('--build-only')){
+ const preview=path.join(output,'preview.html');
+ assert.notStrictEqual(preview,file,'预览路径不可覆盖输入文件');
+ const python=path.resolve(root,'../.venv',process.platform==='win32'?'Scripts/python.exe':'bin/python');
+ const build='from pathlib import Path\nimport sys\nfrom core.web_shell import read_static_payloads, write_static_shell\nwrite_static_shell(*read_static_payloads(Path(sys.argv[1])), Path("templates"), Path(sys.argv[2]))';
+ require('node:child_process').execFileSync(python,['-B','-X','utf8','-c',build,file,preview],{cwd:root,stdio:'inherit'});
+ console.log(preview);
+ process.exit(0);
 }
-if(!process.env.ORDER_TEST_HTML&&!process.env.UI_AUDIT_FINAL)buildPreview();
-if(process.argv.includes('--build-only'))process.exit(0);
-const file=(process.env.ORDER_TEST_HTML||process.env.UI_AUDIT_FINAL)?require('./static_report.cjs')():preview;
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(root,'.test_runtime/node_modules/playwright'));
 const results={checks:[],screenshots:[],metrics:[],errors:[]};
 const check=(name,value)=>{assert(value,name);results.checks.push(name);};
 const urlFor=(file,params={})=>{const url=pathToFileURL(file);url.search=new URLSearchParams(params);return url.href;};
@@ -61,5 +53,5 @@ const urlFor=(file,params={})=>{const url=pathToFileURL(file);url.search=new URL
  const checkbox=await page.locator('#rawFreezeRow').boundingBox();check('手机底表勾选框尺寸正常',checkbox.width<=22&&checkbox.height<=22);
  check('浏览器无脚本异常',results.errors.length===0);
  console.log(JSON.stringify({checks:results.checks.length,metrics:results.metrics,errors:results.errors},null,2));
- }finally{await browser.close();fs.writeFileSync(path.join(output,(process.env.ORDER_TEST_HTML||process.env.UI_AUDIT_FINAL)?'verification-final.json':'verification-preview.json'),JSON.stringify(results,null,2));}
+ }finally{await browser.close();fs.writeFileSync(path.join(output,'verification-final.json'),JSON.stringify(results,null,2));}
 })().catch(error=>{console.error(error);process.exitCode=1});

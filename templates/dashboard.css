@@ -224,7 +224,8 @@ button {
   object-fit:cover;
 }
 
-.brand strong {
+.brand h1 {
+  margin:0;
   display:block;
   font-size:19px;
   font-weight:700;
@@ -738,7 +739,7 @@ button {
 
 .kpi-compare.flat b,
 .kpi-compare.neutral b {
-  color:#7b8798;
+  color:var(--muted);
   font-weight:600;
 }
 
@@ -1764,13 +1765,13 @@ button {
 }
 
 .combo-matrix-cell {
-  color:#315a52;
+  color:var(--ink-2);
   font-size:var(--font-table);
 }
 
 .combo-matrix-cell span {
   display:block;
-  color:#5e7d76;
+  color:var(--ink-2);
   font-size:var(--font-caption);
 }
 
@@ -3036,6 +3037,8 @@ button {
     grid-row:2;
     justify-content:flex-start;
   }
+  .topbar .quick-generation-list {gap:6px}
+  .topbar .quick-generation-button {min-width:44px;min-height:44px;padding:8px 10px}
   .module-bar {
     position:sticky;
     top:0;
@@ -3264,6 +3267,8 @@ button {
     container-type:normal;
   }
   .planhub-embedded .topbar .top-actions {order:1}
+  .planhub-embedded .topbar .quick-generation-list {gap:6px}
+  .planhub-embedded .topbar .quick-generation-button {min-width:48px;padding-inline:10px}
 }
 
 /* 选配结构全景 · 阶段对照 */
@@ -3295,8 +3300,8 @@ button {
 .mix-table button[data-option]:hover,.mix-table button[data-option][aria-expanded="true"] {color:var(--primary)}
 .mix-table>tbody>tr:hover>td,.mix-table>tbody>tr:hover>th {background:#f8faff}
 .mix-table b,.mix-delta {font-weight:650}
-.mix-delta.pos {color:#bd3c37}
-.mix-delta.neg {color:#13745b}
+.mix-delta.pos {color:var(--positive)}
+.mix-delta.neg {color:var(--negative)}
 .mix-muted {color:var(--muted)}
 .mix-table .mix-detail>td {padding:12px;background:#f6f8fc}
 .mix-links {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px}

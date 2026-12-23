@@ -27,7 +27,10 @@ const batteryView={periods:batteryPeriods,default_period:'26WK46',pages:Object.f
   [period,{kpis:[],sections:[batterySection,{kind:'structure_cards',title:'选配结构全景',data:[
     {name:'动力',rows:[{label:'纯电',share:1,count:10}]},{name:'电池包',rows:[]}
   ]}]}]))};
-let shell=fs.readFileSync(path.join(root,'templates/dashboard.html'),'utf8').replace('<script>window.DASHBOARD_DATA_B64="__DASHBOARD_DATA__";</script>','<script>window.ORDER_DASHBOARD_API_BASE="api/";</script>').replace('__DASHBOARD_RAW__','{}').replace('__DASHBOARD_BLOCKS__','{}').replace('__DASHBOARD_CSS__',()=>fs.readFileSync(path.join(root,'templates/dashboard.css'),'utf8')).replace('__DASHBOARD_JS__',()=>fs.readFileSync(path.join(root,'templates/dashboard.js'),'utf8')).replace('__TREND_ANNOTATIONS_JS__',()=>fs.readFileSync(path.join(root,'templates/trend_annotations.js'),'utf8')).replace('__BRAND_LOGO__','data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
+// Match the script order in core.web_shell._dashboard_script, including the mix calendar.
+const dashboardScript=['mix_comparison.js','overview_brief.js','dashboard.js']
+ .map(file=>fs.readFileSync(path.join(root,'templates',file),'utf8')).join('\n');
+let shell=fs.readFileSync(path.join(root,'templates/dashboard.html'),'utf8').replace('<script>window.DASHBOARD_DATA_B64="__DASHBOARD_DATA__";</script>','<script>window.ORDER_DASHBOARD_API_BASE="api/";</script>').replace('__DASHBOARD_RAW__','{}').replace('__DASHBOARD_BLOCKS__','{}').replace('__DASHBOARD_CSS__',()=>fs.readFileSync(path.join(root,'templates/dashboard.css'),'utf8')).replace('__DASHBOARD_JS__',()=>dashboardScript).replace('__TREND_ANNOTATIONS_JS__',()=>fs.readFileSync(path.join(root,'templates/trend_annotations.js'),'utf8')).replace('__BRAND_LOGO__','data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
 const gateway='/hima-apps/'+'a'.repeat(48);
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost'),p=url.pathname;requests.push({path:p,query:Object.fromEntries(url.searchParams),method:req.method});
@@ -78,11 +81,14 @@ const server=http.createServer(async(req,res)=>{
     await frame.locator('.kpi').first().waitFor();
     const trigger=frame.locator('#syncStatus button[data-sync-diagnostics]');
     const dialog=frame.getByRole('dialog',{name:'刷新诊断'});
+    // Previous export checks can leave Edge's downloads hub open. Detect new tabs from this action.
+    const previousPages=new Set(ctx.pages());
+    const stayedInPage=()=>!page.isClosed()&&ctx.pages().every(tab=>previousPages.has(tab));
     const response=page.waitForResponse(r=>new URL(r.url()).pathname===gateway+'/orderiq/api/diagnostics');
     await trigger.click();
     const result=await response, url=new URL(result.url());
     check('嵌入刷新诊断保留多层路径和当前批次 '+width,
-      result.request().resourceType()==='fetch'&&url.search==='?page_dataset='+currentVersion&&ctx.pages().length===1);
+      result.request().resourceType()==='fetch'&&url.search==='?page_dataset='+currentVersion&&stayedInPage());
     await dialog.getByText(currentVersion).waitFor();
     check('诊断按文本渲染且不溢出 '+width,await dialog.evaluate(node=>
       !node.querySelector('em')&&node.getBoundingClientRect().right<=innerWidth&&node.scrollWidth<=node.clientWidth));
@@ -94,14 +100,14 @@ const server=http.createServer(async(req,res)=>{
       await page.route('**/api/diagnostics?*',route=>route.fulfill({status:403,json:{detail:'访问受限'}}),{times:1});
       await trigger.click();
       await dialog.getByText('访问受限').waitFor();
-      check('权限拒绝后仍停留在原看板',ctx.pages().length===1&&await frame.locator('.kpi').first().isVisible());
+      check('权限拒绝后仍停留在原看板',stayedInPage()&&await frame.locator('.kpi').first().isVisible());
     }
   }
  }
  try{
   await page.addInitScript(()=>localStorage.setItem('order-dashboard.trend-annotations.visible','false'));
   await page.goto(base+'?subject=m');await page.waitForSelector('.kpi');
-  check('看板标题来自当前展示配置',await page.title()===catalog.config.title && await page.locator('.brand strong').textContent()===catalog.config.title);
+  check('看板标题来自当前展示配置',await page.title()===catalog.config.title && await page.getByRole('heading',{level:1}).textContent()===catalog.config.title);
   check('桌面顶部显示当前批次生成时间',await page.locator('#syncStatus').isVisible()&&await page.locator('#syncStatus').textContent()===generationLabel('fixture-v1'));
   check('首屏仅请求当前看板，未请求底表或Excel',requests.filter(r=>r.path.endsWith('/dashboard')).length===1&&!requests.some(r=>/\/(raw|workbook)$/.test(r.path)));
   const direct=page.locator('#syncStatus a[data-sync-diagnostics]');
@@ -253,9 +259,9 @@ const server=http.createServer(async(req,res)=>{
   check('零锁单的汇总代际可从新车型栏打开',await page.locator('.kpi').count()>0&&await page.locator('#subjectSelect').inputValue()==='aggregate0');
   const shortcuts=page.locator('.quick-generation-list');
   const pressed=shortcuts.locator('[aria-pressed="true"]');
-  check('当前新车型使用蓝字且底色与上方车型选择框一致',await pressed.count()===1&&await pressed.evaluate(button=>{
+  check('当前新车型使用浅灰底蓝字，与未选中白底区分',await pressed.count()===1&&await pressed.evaluate(button=>{
     const style=getComputedStyle(button);
-    return style.backgroundColor===getComputedStyle(document.querySelector('#subjectSelect')).backgroundColor&&style.color==='rgb(32, 73, 212)';
+    return style.backgroundColor==='rgb(247, 248, 250)'&&style.color==='rgb(32, 73, 212)';
   }));
   check('新车型组无可见外框，未选中按钮白底',await shortcuts.evaluate(list=>{
     const buttons=[...list.querySelectorAll('button')];

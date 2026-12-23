@@ -91,7 +91,15 @@ class MetricBlockOrderTests(unittest.TestCase):
                 store.items = [WorkbookItem(Path(f'鸿蒙智行{module.keyword}分析.xlsx'), book)]
                 view = module.build(store, subject).views['week']
                 self.assertEqual(view['structure_order'], [['版本', ['A', 'B']], ['内饰', ['黑色']]])
-                cards = view['pages']['26WK43']['kpis']
+                page = view['pages']['26WK43']
+                groups = next(s['data'] for s in page['sections'] if s['kind'] == 'structure_cards')
+                for group in groups:
+                    for row in group['rows']:
+                        self.assertEqual(set(row), {'label', 'share', 'count'})
+                ranking = next(s['data']['rows'] for s in page['sections'] if s['kind'] == 'table')
+                self.assertEqual(next(r for r in ranking if r[1] == 'A')[2:4], [.4, .3])
+                self.assertAlmostEqual(next(r for r in ranking if r[1] == 'A')[4], .1)
+                cards = page['kpis']
                 self.assertEqual([card['label'] for card in cards],
                                  ['活跃选配项', '领先配置占比', '高集中维度', '最大结构变化'])
                 self.assertEqual(cards[0]['note'], '覆盖 2 个选配维度')

@@ -27,7 +27,7 @@
   let pendingBrief, dashboardReady = false;
   if (briefOnly) {
     document.documentElement.classList.add("workbench-brief");
-    const heading = document.querySelector(".brand strong");
+    const heading = document.querySelector(".brand h1");
     heading.setAttribute("role","heading");
     heading.setAttribute("aria-level","2");
     new ResizeObserver(() => {
@@ -88,7 +88,7 @@
   function updatePageTitle(){
     const title=briefOnly ? "经营摘要" : DATA.config.title || "订单分析";
     document.title=title;
-    document.querySelector(".brand strong").textContent=title;
+    document.querySelector(".brand h1").textContent=title;
   }
   updatePageTitle();
   const RAW_BLOCKS = window.DASHBOARD_RAW_B64 = window.DASHBOARD_RAW_B64 || {};
@@ -98,7 +98,9 @@
     event.target.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
   });
   const displayText = value => String(value ?? "").replaceAll("净大定", "留存大定");
-  const esc = value => displayText(value).replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[char]));
+  // Raw sheets keep their published text. Business terminology belongs to dashboard labels only.
+  const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[char]));
+  const esc = value => escapeHtml(displayText(value));
   const numberFormatter = new Intl.NumberFormat("zh-CN", {maximumFractionDigits: 1});
   const fmt = value => typeof value === "number" ? numberFormatter.format(value) : esc(value);
   const stackedTrendPalette=["#FFF2CC","#E2F0D9","#C8E8E8","#A8D8EA","#A0C1E8","#DCC5ED","#F0C8C8","#F8D8B0"];
@@ -1466,7 +1468,7 @@
     const barTops=[];
     const occupiedYs=periods.map((_,index)=>[bottom-Number(totals[index]||0)/maxTotal*plotH]);
     const values=totals.map((value,index)=>{const baseY=bottom-Number(value)/maxTotal*plotH-10,labelY=avoidLabelY(baseY,occupiedYs[index],12,bottom-8,15);occupiedYs[index].push(labelY);return `<text class="chart-data-label total-label" x="${left+index*step+step/2}" y="${labelY}" text-anchor="middle">${fmt(value)}</text>`}).join("");
-    const bars=periods.map((period,index)=>{const rates=series.map(item=>Math.max(0,Number(item.values[index]||0))),stackHeight=rates.reduce((sum,rate)=>sum+rate,0)*plotH;let y=bottom-stackHeight;barTops.push(y);const stacks=series.map((item,sIndex)=>{const rate=rates[sIndex],height=rate*plotH,segmentY=y;y+=height;if(!rate)return "";const labelY=avoidLabelY(segmentY+height/2,occupiedYs[index],12,bottom-4,15);occupiedYs[index].push(labelY);return `<rect x="${left+index*step+(step-barW)/2}" y="${segmentY}" width="${barW}" height="${height}" fill="${seriesFill(sIndex)}"/><text class="chart-data-label stack-segment-label" x="${left+index*step+step/2}" y="${labelY}" text-anchor="middle">${(rate*100).toFixed(0)}%</text>`}).join("");const lx=left+index*step+step-2,ly=bottom+13;return `${stacks}<text x="${lx}" y="${ly}" text-anchor="end" transform="rotate(-40 ${lx} ${ly})" font-size="12" fill="#718396">${esc(period)}</text>`}).join("");
+    const bars=periods.map((period,index)=>{const rates=series.map(item=>Math.max(0,Number(item.values[index]||0))),stackHeight=rates.reduce((sum,rate)=>sum+rate,0)*plotH;let y=bottom-stackHeight;barTops.push(y);const stacks=series.map((item,sIndex)=>{const rate=rates[sIndex],height=rate*plotH,segmentY=y;y+=height;if(!rate)return "";const labelY=avoidLabelY(segmentY+height/2,occupiedYs[index],12,bottom-4,15);occupiedYs[index].push(labelY);return `<rect x="${left+index*step+(step-barW)/2}" y="${segmentY}" width="${barW}" height="${height}" fill="${seriesFill(sIndex)}"/><text class="chart-data-label stack-segment-label" x="${left+index*step+step/2}" y="${labelY}" text-anchor="middle">${(rate*100).toFixed(0)}%</text>`}).join("");const lx=left+index*step+step-2,ly=bottom+13;return `${stacks}<text x="${lx}" y="${ly}" text-anchor="end" transform="rotate(-40 ${lx} ${ly})" font-size="12" fill="var(--muted)">${esc(period)}</text>`}).join("");
     const annotations=trendAnnotationState.visible
       ? window.TrendAnnotations.render([...trendAnnotationsFor(state.subject),...(subject()?.stage_annotations||[]).map(note=>({...note,source:'stage'}))],periods,state.grain,{left,step,width:W,anchorYs:barTops})
       : {height:0,markup:""};
@@ -1842,7 +1844,7 @@
     dialog.id='rawColumnMenu';
     dialog.setAttribute('aria-labelledby','rawColumnName');
     dialog.innerHTML=`
-      <div class="raw-menu-heading"><strong id="rawColumnName">${esc(rawColumnName(header,column))}</strong>
+      <div class="raw-menu-heading"><strong id="rawColumnName">${escapeHtml(rawColumnName(header,column))}</strong>
         <button type="button" aria-label="关闭" data-dismiss>×</button></div>
       <div class="raw-sort-actions" role="group" aria-label="排序">
         <button type="button" data-sort="asc">↑ 升序</button>
@@ -1910,7 +1912,7 @@
           if(box.checked)selected.add(value);else selected.delete(value);
           updateSelection();
         };
-        text.textContent=value===''?'（空白）':displayText(value);
+        text.textContent=value===''?'（空白）':value;
         text.title=text.textContent;
         label.append(box,text);
         options.append(label);
@@ -2025,7 +2027,7 @@
     }catch(error){
       if(revision!==rawRenderRevision||state.module!=='raw'||fileIndex!==state.rawFile||sheetIndex!==state.rawSheet)return;
       exitRawFullscreen();
-      $('#page').innerHTML=`<div class="empty-page" role="alert"><p>${esc(error.message)}</p><button type="button" data-raw-retry>重新加载底表</button></div>`;
+      $('#page').innerHTML=`<div class="empty-page" role="alert"><p>${escapeHtml(error.message)}</p><button type="button" data-raw-retry>重新加载底表</button></div>`;
       $('[data-raw-retry]').onclick=()=>renderRaw();return;
     }
     if(revision!==rawRenderRevision||state.module!=="raw"||fileIndex!==state.rawFile||sheetIndex!==state.rawSheet)return;
@@ -2034,23 +2036,23 @@
     rawRowsCache=rows;rawRowsKey=`${fileIndex}|${sheetIndex}`;
     let visibleRows=DYNAMIC?rows:visibleRawRows(rows,state.rawQuery);
     $("#page").innerHTML=`<div class="raw-layout">
-      <aside class="file-list">${DATA.raw_files.map((item,index)=>`<button data-file="${index}" class="${index===state.rawFile?"active":""}" title="${esc(item.name)}">${esc(item.name)}</button>`).join("")}</aside>
+      <aside class="file-list">${DATA.raw_files.map((item,index)=>`<button data-file="${index}" class="${index===state.rawFile?"active":""}" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>`).join("")}</aside>
       <section class="raw-main">
         <div class="raw-toolbar">
           <div class="raw-title">
-            <strong title="${esc(file?.name||"")}">${esc(file?.name||"")}</strong>
+            <strong title="${escapeHtml(file?.name||"")}">${escapeHtml(file?.name||"")}</strong>
             <label class="raw-file-picker"><span class="sr-only">选择底表文件</span>
-              <select id="rawFile" aria-label="选择底表文件" title="${esc(file?.name||"")}">${DATA.raw_files.map((item,index)=>`<option value="${index}"${index===state.rawFile?" selected":""}>${esc(item.name)}</option>`).join("")}</select>
+              <select id="rawFile" aria-label="选择底表文件" title="${escapeHtml(file?.name||"")}">${DATA.raw_files.map((item,index)=>`<option value="${index}"${index===state.rawFile?" selected":""}>${escapeHtml(item.name)}</option>`).join("")}</select>
             </label>
             <small>${sheet?.total_rows||0} 行 × ${sheet?.total_cols||0} 列 · <span id="rawMatchCount" role="status" aria-live="polite" title="数据条数不含表头">${DYNAMIC?result.total:Math.max(visibleRows.length-1,0)} 条</span></small>
           </div>
-          <label class="raw-sheet-picker"><span>Sheet</span><select id="rawSheet" title="${esc(sheet?.name||"")}">${(file?.sheets||[]).map((item,index)=>`<option value="${index}">${esc(item.name)}</option>`).join("")}</select></label>
+          <label class="raw-sheet-picker"><span>Sheet</span><select id="rawSheet" title="${escapeHtml(sheet?.name||"")}">${(file?.sheets||[]).map((item,index)=>`<option value="${index}">${escapeHtml(item.name)}</option>`).join("")}</select></label>
           <button type="button" class="export-button secondary" id="rawFullscreen" aria-pressed="${rawFullscreen}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4a1 1 0 0 1 1-1h5m6 0h5a1 1 0 0 1 1 1v5m0 6v5a1 1 0 0 1-1 1h-5m-6 0H4a1 1 0 0 1-1-1v-5"/></svg><span>${rawFullscreen?'退出全屏':'全屏'}</span>
           </button>
           <div class="raw-actions">
             <div class="raw-search-group">
-              <label><span class="sr-only">表内搜索</span><input id="rawSearch" type="search" maxlength="500" value="${esc(state.rawQuery)}" placeholder="搜索本表" aria-controls="rawTable" aria-describedby="rawMatchCount"></label>
+              <label><span class="sr-only">表内搜索</span><input id="rawSearch" type="search" maxlength="500" value="${escapeHtml(state.rawQuery)}" placeholder="搜索本表" aria-controls="rawTable" aria-describedby="rawMatchCount"></label>
               <button type="button" id="clearRawSearch" title="清空搜索" aria-label="清空搜索" ${state.rawQuery?"":"disabled"}>清空</button>
             </div>
             <div class="raw-freeze-controls" role="group" aria-label="锁窗格">
@@ -2197,16 +2199,16 @@
       const arrow=sort==='asc'?'↑':sort==='desc'?'↓':'';
       const icon=filtered?'M3 5h18l-7 8v5l-4 2v-7z':'M6 9l6 6 6-6';
       return `<th scope="col" data-raw-col="${col}"${title}${sort?` aria-sort="${sort==='asc'?'ascending':'descending'}"`:''}>
-        <button type="button" data-raw-column="${col}" aria-label="${esc(label)}" aria-haspopup="dialog" aria-expanded="false" class="raw-heading${filtered||sort?' is-active':''}">
-          <span>${esc(name)}</span>${arrow}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg>
+        <button type="button" data-raw-column="${col}" aria-label="${escapeHtml(label)}" aria-haspopup="dialog" aria-expanded="false" class="raw-heading${filtered||sort?' is-active':''}">
+          <span>${escapeHtml(name)}</span>${arrow}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"/></svg>
         </button></th>`;
     }
     return `<table class="data-table"><tbody>${rows.map((row,index)=>`<tr>${Array.from({length:width},(_,col)=>{
       const cell=row[col]??"";
-      const title=String(cell)!==""?` title="${esc(cell)}"`:"";
+      const title=String(cell)!==""?` title="${escapeHtml(cell)}"`:"";
       if(index===0)return heading(cell,col,title);
       const cls=rawCellIsData(cell)?' class="num"':"";
-      return `<td data-raw-col="${col}"${cls}${title}>${fmt(cell)}</td>`;
+      return `<td data-raw-col="${col}"${cls}${title}>${escapeHtml(cell)}</td>`;
     }).join("")}</tr>`).join("")}</tbody></table>`;
   }
   async function exportRaw(file,sheet,button){

@@ -181,6 +181,7 @@ class MixModule:
             for period in periods:
                 data = parsed[period]
                 structures = []
+                all_rows = []
                 for name, rows in data["structures"].items():
                     previous_rows = (previous or {}).get("structures", {}).get(name, [])
                     prev_map = {row["label"]: row["share"] for row in previous_rows}
@@ -189,16 +190,12 @@ class MixModule:
                         if "电池包" in name
                         else sorted(rows, key=lambda entry: entry["share"], reverse=True)
                     )
-                    items = []
-                    for rank, row in enumerate(ordered_rows, start=1):
+                    structures.append({"name": name, "rows": ordered_rows})
+                    for row in ordered_rows:
                         current_share = row["share"]
                         prior_share = prev_map.get(row["label"], current_share)
-                        items.append({**row, "previous": prior_share, "change": current_share - prior_share, "rank": rank})
-                    structures.append({"name": name, "rows": items})
-                all_rows = [
-                    {**row, "structure": group["name"]}
-                    for group in structures for row in group["rows"]
-                ]
+                        all_rows.append({**row, "structure": name, "previous": prior_share,
+                                         "change": current_share - prior_share})
                 leaders = []
                 for group in structures:
                     if not group["rows"]:
@@ -222,7 +219,11 @@ class MixModule:
                 ]
                 visible_structures = []
                 for group in structures:
-                    rows = [row for row in group["rows"] if _visible_option(group["name"], row)]
+                    # Keep comparison fields in the ranking only. Trends use the same three fields for every period.
+                    rows = [
+                        {"label": row["label"], "share": row["share"], "count": row.get("count")}
+                        for row in group["rows"] if _visible_option(group["name"], row)
+                    ]
                     if rows or "电池包" not in group["name"]:
                         visible_structures.append({**group, "rows": rows})
                 sections = [
