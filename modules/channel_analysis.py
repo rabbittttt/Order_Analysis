@@ -185,7 +185,12 @@ def _store_counts(subject, published=None):
     overrides = CHANNEL_STORE_COUNTS_BY_SUBJECT if published is None else published
     if subject.type == "group":
         counts = {}
-        for brand in CHANNEL_STORE_COUNTS:
+        brand_keys = list(CHANNEL_STORE_COUNTS)
+        if published is not None:
+            for key in published:
+                if re.fullmatch(r"[\u4e00-\u9fff]{1,3}界", compact_text(key)) and key not in brand_keys:
+                    brand_keys.append(key)
+        for brand in brand_keys:
             for name, value in _store_counts(Subject(brand, brand, "brand"), published).items():
                 number = _number(value)
                 previous = counts.get(name, 0)

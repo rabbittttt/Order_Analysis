@@ -70,6 +70,8 @@ class ChannelAnalysisTests(unittest.TestCase):
             self.assertIsNone(self.row(self.build(store))["store_count"])
             group = Subject("group", "鸿蒙智行", "group")
             self.assertEqual(channel._store_counts(group, counts), {A: 53})
+            six_brands = {**counts, "新界": {A: 7}, MODEL: {B: 99}}
+            self.assertEqual(channel._store_counts(group, six_brands), {A: 60})
             publish(4, channelStores={"问界": {A: -1}})
             with self.assertRaisesRegex(ValueError, "渠道门店数"):
                 self.build(store)

@@ -75,7 +75,7 @@ node --check templates\dashboard.js
 ## 故障与交付定位
 
 生成时间可打开本页刷新诊断。服务与文件对照见 SERVER.md。推送后运行仓库根的「交付回执.ps1」并在交付消息中引用结果，读取本地与远端提交、指定服务的运行指纹和批次。
-共享业务规则的本机文件为 config/shared_config.py。配置管理维护该文件，SOP 与门户 SOP 启动器消费同一路径；备份应随本机业务配置执行。迁移时先验证三个消费者，再停用旧路径。
+共享业务规则已迁至 `工作台数据/database/vehicle-config/rules/rules.sqlite3`（原 `config/shared_config.py` 已退出使用）。车型配置维护该规则库，SOP v2 发布从 `锁单选配比例` / `order-preprocess.sqlite3` 读取汇总主体，`SOP_VEHICLE_RULES_DB` 仅保留用于 SOP 旧快照回退。
 
 阅读热点按问题定位：Excel 合并查 core/excel.py 的 merge_source_sheets，源表格式查 core/excel_format.py 的 format_excel_cell；底表交互查 dashboard.js 的 renderRaw，批次切换查 synchronizeDataset。大体积离线 HTML 在浏览器中打开。
 

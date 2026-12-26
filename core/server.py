@@ -23,6 +23,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from core.sync import BATCH_WORKBOOKS, CHECK_SECONDS, STABLE_SECONDS, watched_workbook
+from core.model_identity import campaign_edition
 from core.revision import source_commit
 from core.annotations import create_annotations_router
 from core.config import apply_display_config, load_config
@@ -440,9 +441,28 @@ def create_app(
                 files.append({"name": name, "current_mtime_ns": str(current) if current is not None else None,
                               "published_mtime_ns": str(previous[name]) if name in previous else None,
                               "changed": (current != previous.get(name) or name in previous_versions) if same_input else None})
+        campaign_status = None
+        if sync:
+            published_campaign = (baseline or {}).get("campaign")
+            published_value = list(published_campaign) if isinstance(published_campaign, (list, tuple)) else published_campaign
+            if sync.last_scan and "campaign" in sync.last_scan:
+                raw_current = sync.last_scan.get("campaign")
+                current_campaign = list(raw_current) if isinstance(raw_current, (list, tuple)) else raw_current
+            else:
+                try:
+                    edition = campaign_edition(sync.source)
+                    current_campaign = list(edition.signature()) if edition is not None else None
+                except Exception:
+                    current_campaign = None
+            campaign_status = {
+                "current": current_campaign,
+                "published": published_value,
+                "changed": (current_campaign != published_value) if same_input else None,
+            }
         return {**info, "sync": sync.status() if sync else {"phase": "disabled"},
                 "page_dataset": page_dataset, "page_is_current": page_dataset == dataset if page_dataset else None,
-                "published_input_matches": same_input if sync and baseline else None, "watched_files": files}
+                "published_input_matches": same_input if sync and baseline else None,
+                "watched_files": files, "campaign": campaign_status}
 
     @app.api_route("/api/catalog", methods=["GET", "HEAD"])
     def catalog():
