@@ -1066,6 +1066,13 @@
       return {...item,data:{...item.data,rows:[[weekly?'周期':'日期',...launch.data.dates],...rows]}};
     });
   }
+  function renderPanelMeta(value,kind=''){
+    const channelSummaries=new Set(['直接读取门店类型原始数量和占比','逐日出单门店数之和 / 逐日门店数之和','逐日留存大定之和 / 该渠道日均门店数']);
+    if(kind==='channel_panel'&&channelSummaries.has(String(value??'').trim()))return '';
+    const redundant=new Set(['图表Sheet','车型明细Sheet','月度变化','选配占比 / 环比变化','选配数量与占比趋势','交车锁单数量','识别高峰时段与大定波动','识别高峰时段与退订波动','颜色越深，主销SKU集中度越高']);
+    const text=String(value??'').split(/\s*·\s*/).map(part=>part.trim()).filter(part=>part&&!redundant.has(part)).join(' · ');
+    return text?`<span>${esc(text)}</span>`:'';
+  }
   function renderSections(items,view){
     items=state.module==='launch_rhythm'?injectLaunchDateRows(items||[]):(items||[]);
     const rankingIndex=state.module==='cancellation'?items.findIndex(item=>item.kind==='bars'&&item.title==='选配退订率排行'):-1;
@@ -1086,7 +1093,7 @@
       if(mixTrend&&panorama&&item.title==='电池包度数占比趋势')return '';
       if(trendIndex>=0&&index===rankingIndex)return '';
       const ranking=index===trendIndex?items[rankingIndex]:null;
-      const appendix=ranking?`<section class="cancel-ranking" aria-label="${esc(ranking.title)}"><div class="cancel-ranking-head"><div><h3>${esc(ranking.title)}</h3><span>${esc(ranking.meta)}</span></div>${renderPanelSource(ranking,rankingIndex)}</div>${renderBars(ranking.data)}</section>`:'';
+      const appendix=ranking?`<section class="cancel-ranking" aria-label="${esc(ranking.title)}"><div class="cancel-ranking-head"><div><h3>${esc(ranking.title)}</h3>${renderPanelMeta(ranking.meta)}</div>${renderPanelSource(ranking,rankingIndex)}</div>${renderBars(ranking.data)}</section>`:'';
       return renderSection(item,index,appendix);
     }).join('');
   }
@@ -1107,7 +1114,7 @@
     const content=renderer(item.data);
     const body=annotationControls ? `<div id="${chartId}" data-trend-chart="${index}">${content}</div>` : content;
     const overviewIndex=state.module==="overview" ? ` data-overview-index="${index}"` : "";
-    return `<article class="panel ${item.width==="half"?"":"full"}${appendix?' has-cancel-ranking':''}" data-section-kind="${esc(item.kind||"")}"${overviewIndex}><div class="panel-head${annotationControls?' has-trend-actions':''}"><div><h2>${esc(item.title)}</h2><span>${esc(item.meta)}</span></div>${actions}</div><div class="panel-body">${body}${appendix}</div></article>`;
+    return `<article class="panel ${item.width==="half"?"":"full"}${appendix?' has-cancel-ranking':''}" data-section-kind="${esc(item.kind||"")}"${overviewIndex}><div class="panel-head${annotationControls?' has-trend-actions':''}"><div><h2>${esc(item.title)}</h2>${renderPanelMeta(item.meta,item.kind)}</div>${actions}</div><div class="panel-body">${body}${appendix}</div></article>`;
   }
   const channelPanelData=new Map();
   let channelPanelResizeObserver=null;
@@ -1231,7 +1238,7 @@
     }
     const xLabels=history.map((entry,index)=>{const x=(index+.5)*g.step,label=String(entry.period).replace(/^20(\d{2})[-/](\d{2})[-/](\d{2})$/,'$2-$3');return `<text class="channel-axis-label" x="${x}" y="${g.bottom+20}" text-anchor="middle">${esc(label)}<title>${esc(entry.period)}</title></text>`}).join('');
     const leftUnit=sales?'渠道销量占比（%）':stores?`${channelRateLabel(data)}（%）`:'单店产能（单/店/本周期）';
-    return `<section class="channel-chart-block"><div class="channel-subhead"><h3>${title}</h3></div><div class="channel-chart-visual"><div class="channel-axis-units"><span>${leftUnit}</span>${sales?'<span>总留存大定（单）</span>':''}</div><div class="channel-chart-frame ${sales?'channel-dual-axis':'channel-single-axis'}" data-channel-chart style="--channel-chart-height:${g.height}px">${channelAxisMarkup(leftMax,sales||stores?'percent':'capacity',g,'left')}<div class="channel-plot-scroll" data-channel-scroll tabindex="0" role="region" aria-label="${title}，左右方向键可查看各周期"><svg width="${g.width}" height="${g.height}" viewBox="0 0 ${g.width} ${g.height}" role="group" aria-label="${title}"><g class="channel-chart-grid">${grid}</g>${marks}${xLabels}${channelPointOverlays(data,history,names,g)}</svg></div>${sales?channelAxisMarkup(totalMax,'number',g,'right'):''}</div>${channelLegend(names,sales)}</div><p class="channel-chart-note">${sales?'柱：原始销量占比；线：总留存大定。':'每条线对应一个渠道。'}悬停或聚焦周期查看明细，缺失数据保留空缺。</p><div class="channel-tooltip" data-channel-tooltip hidden role="tooltip"></div></section>`;
+    return `<section class="channel-chart-block"><div class="channel-subhead"><h3>${title}</h3></div><div class="channel-chart-visual"><div class="channel-axis-units"><span>${leftUnit}</span>${sales?'<span>总留存大定（单）</span>':''}</div><div class="channel-chart-frame ${sales?'channel-dual-axis':'channel-single-axis'}" data-channel-chart style="--channel-chart-height:${g.height}px">${channelAxisMarkup(leftMax,sales||stores?'percent':'capacity',g,'left')}<div class="channel-plot-scroll" data-channel-scroll tabindex="0" role="region" aria-label="${title}，左右方向键可查看各周期"><svg width="${g.width}" height="${g.height}" viewBox="0 0 ${g.width} ${g.height}" role="group" aria-label="${title}"><g class="channel-chart-grid">${grid}</g>${marks}${xLabels}${channelPointOverlays(data,history,names,g)}</svg></div>${sales?channelAxisMarkup(totalMax,'number',g,'right'):''}</div>${channelLegend(names,sales)}</div><p class="channel-chart-note">${sales?'柱：原始销量占比；线：总留存大定。':''}缺失数据保留空缺。</p><div class="channel-tooltip" data-channel-tooltip hidden role="tooltip"></div></section>`;
   }
   function renderChannelPanel(data){
     const id=String(channelPanelData.size),history=channelHistory(data),names=channelNames(data,history);channelPanelData.set(id,data);
@@ -1249,7 +1256,7 @@
       tables=matrix('productivity','渠道单店产能','capacity','单/店/本周期','productivity');
       note=`单店产能 = 当期渠道留存大定 ÷ 该渠道${esc(basis)}。`;
     }
-    return `<div class="channel-panel" data-channel-panel="${id}" data-channel-metric="${esc(data.metric)}"><div class="channel-panel-intro"><p>${note}</p><span>截至 ${esc(data.period)} · ${history.length} 个周期 · 向左查看历史</span></div><div class="channel-history-grid"><div class="channel-history-tables">${tables}</div>${channelHistoryChart(data,history,names)}</div></div>`;
+    return `<div class="channel-panel" data-channel-panel="${id}" data-channel-metric="${esc(data.metric)}"><div class="channel-panel-intro"><p>${note}</p><span>截至 ${esc(data.period)} · ${history.length} 个周期</span></div><div class="channel-history-grid"><div class="channel-history-tables">${tables}</div>${channelHistoryChart(data,history,names)}</div></div>`;
   }
   function refreshChannelCapacityAxis(scroll){
     if(!scroll.classList.contains('channel-plot-scroll'))return;

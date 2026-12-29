@@ -14,6 +14,29 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DashboardTemplateTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node unavailable")
+    def test_panel_copy_cleanup_retains_dates_scope_and_missing_data_meanings(self):
+        script = (ROOT / "templates/dashboard.js").read_text(encoding="utf-8")
+        helper = script[script.index("  function renderPanelMeta("):script.index("  function renderSections(")]
+        checks = r"""
+const assert=require('node:assert/strict');
+const esc=value=>String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const render=new Function('esc',HELPER+';return renderPanelMeta;')(esc);
+assert.equal(render('车型明细Sheet'),'');
+assert.equal(render('图表Sheet · 月度变化'),'');
+assert.equal(render('选配数量与占比趋势'),'');
+assert.equal(render('颜色越深，主销SKU集中度越高'),'');
+for(const value of ['直接读取门店类型原始数量和占比','逐日出单门店数之和 / 逐日门店数之和','逐日留存大定之和 / 该渠道日均门店数']){assert.equal(render(value),'<span>'+value+'</span>');assert.equal(render(value,'channel_panel'),'');}
+assert.equal(render('新的渠道统计口径','channel_panel'),'<span>新的渠道统计口径</span>');
+assert.equal(render('首销开启 2026-12-01 10:00 · 识别高峰时段与大定波动'),'<span>首销开启 2026-12-01 10:00</span>');
+assert.equal(render('小订开启 2026-12-01 · 识别高峰时段与退订波动'),'<span>小订开启 2026-12-01</span>');
+for(const value of ['各二级代际独立展示；总体留存率按数量加权','交车锁单口径','SKU数量（单周占比≤5%）','— 表示数据缺失或分母为0','不同代际分档不同','首销开启 2026-12-01 · 仅对应第2期','新增口径说明'])assert.equal(render(value),'<span>'+value+'</span>');
+assert.equal(render('范围 <3 & >0'),'<span>范围 &lt;3 &amp; &gt;0</span>');
+assert.equal(render(null),'');assert.equal(render('   '),'');
+"""
+        subprocess.run([shutil.which("node"), "-"], input=("const HELPER=" + repr(helper) + ";\n" + checks).encode("utf-8"),
+                       cwd=ROOT, check=True, capture_output=True)
+
     @unittest.skipUnless(os.environ.get("ORDER_DASHBOARD_BROWSER_TESTS") == "1", "Opt-in browser layout regression")
     def test_embedded_header_stays_at_121_with_all_vehicle_shortcuts(self):
         import json
