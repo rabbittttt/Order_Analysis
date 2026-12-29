@@ -564,7 +564,7 @@ button {
 
 #moduleNav button[aria-current="page"] {
   font-weight:700;
-  border-bottom-color:var(--primary);
+  border-bottom-color:transparent;
 }
 
 #moduleNav button:focus-visible {
