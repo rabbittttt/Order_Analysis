@@ -263,10 +263,21 @@ def _fee(s):
     amounts = {(a["period_no"], a["version"]): a for a in s["fee_amount"]}
     versions = dict.fromkeys(a["version"] for a in sorted(s["fee_amount"],
                              key=lambda a: (not a["version"], a["sort_no"])))
+    has_penetration = (
+        any(v["basis"] == "penetration" for v in s["fee_volume"])
+        or any(r["basis"] == "penetration" for r in s["fee_rate"])
+    )
+    has_paid = (
+        any(v["basis"] == "paid" for v in s["fee_volume"])
+        or any(r["basis"] == "paid" for r in s["fee_rate"])
+    )
+    emit_penetration = has_penetration or (bool(amounts) and not has_paid and s["scope"] != "brand")
     for basis, title in (("penetration", "_选配渗透率"), ("paid", "_付费选配占比")):
-        volume = {(v["period_no"], v["band_no"]): v["orders"] for v in s["fee_volume"] if v["basis"] == basis}
-        if not volume and not (basis == "penetration" and amounts):
+        if basis == "penetration" and not emit_penetration:
             continue
+        if basis == "paid" and not has_paid:
+            continue
+        volume = {(v["period_no"], v["band_no"]): v["orders"] for v in s["fee_volume"] if v["basis"] == basis}
         sheet = ReportTable(s, title)
         sheet.append(["权益金额", rights["credit_fen"]/100 if rights.get("credit_fen") is not None else None])
         sheet.append(["权益内容", rights.get("terms")])
@@ -276,11 +287,14 @@ def _fee(s):
         sheet._order_analysis_option_layout = (3, 4, 5)
         rates = {(r["item_no"], r["period_no"], r["band_no"]): r["rate"]
                  for r in s["fee_rate"] if r["basis"] == basis}
+        rate_items = {item_no for item_no, _, _ in rates}
         for item in sorted(s["fee_item"], key=lambda i: i["item_no"]):
+            if item["item_no"] not in rate_items:
+                continue
             sheet.append([item["category"], item["label"],
                           *(rates.get((item["item_no"], p["period_no"], b["band_no"])) for p, b in columns)],
                          percent_from=3)
-        if basis == "penetration":
+        if (basis == "penetration" and emit_penetration) or (basis == "paid" and not emit_penetration and bool(amounts)):
             target = next((b for b in bands if b["band_kind"] == "total"), bands[0] if bands else None)
             for version in versions:
                 for label, key in (("选配金额", "mean_option_yuan"), ("实际金额", "mean_actual_yuan")):
@@ -317,15 +331,20 @@ def report_view(conn, record):
         sheets.extend(convert(series))
         if kind == "fee":
             _rankings(series, rankings)
+    existing_titles = {sheet.title for sheet in sheets}
     for (brand, basis), rows in rankings.items():
         info = dict(name=brand, brand=brand, scope="brand", member=[], subject_key="brand:" + brand,
                     phase=0, phase_label=None)
-        sheet = ReportTable(info, "_选配渗透率排名" if basis == "penetration" else "_付费选配占比")
+        suffix = "_选配渗透率排名" if basis == "penetration" else (
+            "_付费选配占比排名" if f"{brand}_付费选配占比" in existing_titles else "_付费选配占比"
+        )
+        sheet = ReportTable(info, suffix)
         periods = sorted({p for values in rows.values() for p in values}, key=lambda p: (p == "总计", p))
         sheet.append(["代际", "排名", *periods])
         for (model, rank), values in sorted(rows.items()):
             sheet.append([model, rank, *(values.get(p) for p in periods)])
         sheets.append(sheet)
+        existing_titles.add(sheet.title)
     if not sheets or len({sheet.title for sheet in sheets}) != len(sheets):
         raise ValueError(f"{record['file_name']} 无可用数据或主体与期次重名")
     return WorkbookView(sheets)

@@ -156,3 +156,55 @@ class PublishedInputTests(TestCase):
         self.db.executescript("DROP VIEW op2_contract; CREATE VIEW op2_contract AS SELECT 3 major,0 minor;")
         with self.assertRaises(SourceError):
             source_signature(self.src)
+
+    def test_brand_fee_paid_does_not_shadow_penetration_ranking(self):
+        self.db.executescript("""
+            CREATE TABLE op2_fee_rights(series_id,credit_fen,terms);
+            CREATE TABLE op2_fee_band(series_id,band_no,band_kind,label);
+            CREATE TABLE op2_fee_volume(series_id,period_no,band_no,basis,orders);
+            CREATE TABLE op2_fee_item(series_id,item_no,category,label);
+            CREATE TABLE op2_fee_rate(series_id,period_no,band_no,basis,item_no,rate);
+            CREATE TABLE op2_fee_amount(series_id,period_no,version,sort_no,mean_option_yuan,mean_actual_yuan);
+            CREATE TABLE op2_fee_rank(series_id,period_no,band_no,basis,position,label,rate,prices_fen_json);
+            INSERT INTO op2_report VALUES(3, '鸿蒙智行选配金统计.xlsx', 'fee', '33333333333333333333333333333333',
+                                          3, 3, 9, '2026-12-02 01:00:00.000', '2026-12-02 00:00:00');
+            INSERT INTO op2_head VALUES('鸿蒙智行选配金统计.xlsx', 3);
+            INSERT INTO op2_series VALUES
+                (10, 3, 'brand:问界', 'brand', '问界', '问界', 0, NULL, 'month', 0),
+                (11, 3, 'gen:问界 M5 2025款', 'generation', '问界 M5 2025款', '问界', 0, NULL, 'month', 1),
+                (12, 3, 'gen:问界 M5 2025款', 'generation', '问界 M5 2025款', '问界', 0, NULL, 'all', 2);
+            INSERT INTO op2_period VALUES
+                (10, 1, '2026-11', '2026-11-01 00:00:00', '2026-12-01 00:00:00', 'observed'),
+                (11, 1, '2026-11', '2026-11-01 00:00:00', '2026-12-01 00:00:00', 'observed'),
+                (12, 1, 'total', '2026-11-01 00:00:00', '2026-12-01 00:00:00', 'observed');
+            INSERT INTO op2_fee_rights VALUES(10, 600000, '权益'), (11, 600000, '权益');
+            INSERT INTO op2_fee_band VALUES
+                (10, 1, 'free', '免费'), (10, 2, 'total', '汇总'),
+                (11, 1, 'free', '免费'), (11, 2, 'total', '汇总'),
+                (12, 1, 'total', '总计');
+            INSERT INTO op2_fee_volume VALUES
+                (10, 1, 1, 'paid', 100), (10, 1, 2, 'paid', 200),
+                (11, 1, 1, 'penetration', 50), (11, 1, 2, 'penetration', 100);
+            INSERT INTO op2_fee_item VALUES
+                (10, 1, '付费选配', '冷暖箱'),
+                (11, 1, '外观选配', '曜石黑');
+            INSERT INTO op2_fee_rate VALUES
+                (10, 1, 2, 'paid', 1, 0.3),
+                (11, 1, 2, 'penetration', 1, 0.4);
+            INSERT INTO op2_fee_amount VALUES
+                (10, 1, '', 0, 12000.0, 6000.0),
+                (11, 1, '', 0, 12000.0, 6000.0);
+            INSERT INTO op2_fee_rank VALUES
+                (12, 1, 1, 'penetration', 1, '冷暖箱', 0.3, '[300000]');
+        """)
+        self.db.commit()
+        store = WorkbookStore(self.src)
+        self.addCleanup(store.close)
+        store.load()
+        titles = store.find("选配金统计").workbook.sheetnames
+        self.assertNotIn("问界_选配渗透率", titles)
+        self.assertIn("问界_付费选配占比", titles)
+        self.assertIn("问界_选配渗透率排名", titles)
+        from modules.option_fee import OptionFeeModule
+        board = OptionFeeModule().build(store, Subject("b", "问界", "brand", "问界"))
+        self.assertIsNotNone(board)
