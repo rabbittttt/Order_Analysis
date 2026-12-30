@@ -148,3 +148,10 @@ const api=new Function('RAW_BLOCKS','document','URL','showToast','state','rawRow
         self.assertFalse(result['same'])
         self.assertFalse(result['button']['disabled'])
         self.assertIn('整表导出失败', result['messages'][0])
+
+    def test_dynamic_exports_use_extended_timeout(self):
+        source = (ROOT / 'templates/dashboard.js').read_text(encoding='utf-8')
+        self.assertIn('const {timeoutMs = 30000, ...fetchOptions} = options;', source)
+        self.assertIn('setTimeout(() => controller.abort(), timeoutMs)', source)
+        self.assertIn("apiRequest('export/csv',rawParams(),{timeoutMs:180000})", source)
+        self.assertIn("apiRequest('workbook',{file:state.rawFile},{timeoutMs:180000})", source)

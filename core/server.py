@@ -13,7 +13,7 @@ import zlib
 from functools import lru_cache
 from itertools import islice
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkstemp
 from threading import Lock
 from typing import Any, Iterator, Literal, Sequence
 from urllib.parse import quote
@@ -95,6 +95,15 @@ class SnapshotStore:
         if not re.fullmatch(DATASET_PATTERN, dataset):
             raise HTTPException(400, "数据快照标识无效")
         return contained_file(self.data_dir, "datasets", dataset, *parts)
+
+    def workbook_cache_path(self, dataset: str, file_index: int) -> Path:
+        if not re.fullmatch(DATASET_PATTERN, dataset):
+            raise HTTPException(400, "数据快照标识无效")
+        root = self.data_dir.resolve()
+        target = (root / "datasets" / dataset / "workbooks" / f"{file_index}.xlsx").resolve()
+        if not target.is_relative_to(root):
+            raise HTTPException(404, "文件不存在")
+        return target
 
     @lru_cache(maxsize=4)
     def _catalog(self, dataset: str) -> dict[str, Any]:
@@ -588,21 +597,41 @@ def create_app(
 
     @app.api_route("/api/workbook", methods=["GET", "HEAD"])
     def workbook(
+        request: Request,
         dataset: str = Query(pattern=DATASET_PATTERN),
         file: int = Query(default=0, ge=0),
     ):
         source = store.raw_file(dataset, file)
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         if source.get("report_revision"):
+            headers = {
+                "Cache-Control": "no-store",
+                "Content-Disposition": "attachment; filename*=UTF-8''" + quote(safe_filename(source["name"])),
+            }
+            cached = store.workbook_cache_path(dataset, file)
+            if cached.is_file():
+                return FileResponse(cached, media_type=media_type, headers=headers)
+            if request.method == "HEAD":
+                return Response(b"", media_type=media_type, headers=headers)
             from core.report_export import workbook_bytes
             tables = ((s["name"], store.rows(dataset, file, i)) for i, s in enumerate(source["sheets"]))
-            return Response(workbook_bytes(tables),
-                            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            headers={"Cache-Control": "no-store",
-                                     "Content-Disposition": "attachment; filename*=UTF-8''" +
-                                     quote(safe_filename(source["name"]))})
+            data = workbook_bytes(tables)
+            temp_path = None
+            try:
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                fd, raw_temp = mkstemp(dir=cached.parent, prefix=f".{file}.", suffix=".tmp")
+                temp_path = Path(raw_temp)
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                os.replace(temp_path, cached)
+                temp_path = None
+            except OSError:
+                if temp_path is not None:
+                    temp_path.unlink(missing_ok=True)
+            return Response(data, media_type=media_type, headers=headers)
         return FileResponse(
             store.dataset_file(dataset, "workbooks", f"{file}.xlsx"),
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            media_type=media_type,
             filename=safe_filename(source.get("name") or f"底表{file}.xlsx"),
             headers={"Cache-Control": "no-store"},
         )

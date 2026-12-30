@@ -418,3 +418,69 @@ class PublishedInputTests(TestCase):
         self._seed_forecast_summary(row_count_override=99)
         with self.assertRaises(SourceError):
             WorkbookStore(self.src).load()
+
+    def test_workbook_bytes_handles_types_escaping_and_wide_sheets(self):
+        long_title = "超长工作表标题" * 6
+        row_values = [True, False, 42, 3.5, float("nan"), float("inf"),
+                      "=SUM(1,2)", " 前后空格\n换行\t制表 ", 'a&b<c>"d"', "", None,
+                      *range(20)]
+        data = workbook_bytes([
+            (long_title, [row_values]),
+            (long_title.upper(), [["ok"]]),
+            ("=name", [["=label"]]),
+        ])
+        with closing(load_workbook(BytesIO(data), data_only=False)) as book:
+            self.assertEqual(len(book.sheetnames), 3)
+            self.assertEqual(book.sheetnames[1], book.sheetnames[0][:29] + "_2")
+            ws = book.worksheets[0]
+            self.assertIs(ws["A1"].value, True)
+            self.assertIs(ws["B1"].value, False)
+            self.assertEqual(ws["C1"].value, 42)
+            self.assertEqual(ws["D1"].value, 3.5)
+            self.assertIsNone(ws["E1"].value)
+            self.assertIsNone(ws["F1"].value)
+            self.assertEqual(ws["G1"].value, "=SUM(1,2)")
+            self.assertEqual(ws["G1"].data_type, "s")
+            self.assertEqual(ws["H1"].value, " 前后空格\n换行\t制表 ")
+            self.assertEqual(ws["I1"].value, 'a&b<c>"d"')
+            self.assertIsNone(ws["J1"].value)
+            self.assertIsNone(ws["K1"].value)
+            self.assertEqual(ws["AE1"].value, 19)
+            self.assertEqual(book.worksheets[2]["A1"].data_type, "s")
+            self.assertEqual(book.worksheets[2]["A1"].value, "=label")
+
+    def test_dynamic_workbook_cache_and_head_short_circuit(self):
+        from fastapi.testclient import TestClient
+        from core.server import create_app
+        from main import build
+
+        runtime = self.root / "runtime"
+        build(self.src, self.root / "index.html", runtime_dir=runtime, publish_only=True)
+        with TestClient(create_app(runtime, self.root / "state"), base_url="http://localhost") as client:
+            catalog_data = client.get("/api/catalog").json()
+            dataset = catalog_data["dataset_id"]
+            index = next(i for i, f in enumerate(catalog_data["raw_files"]) if f.get("report_revision"))
+            cached_path = runtime / "datasets" / dataset / "workbooks" / f"{index}.xlsx"
+            params = {"dataset": dataset, "file": index}
+
+            with patch("core.report_export.workbook_bytes", side_effect=AssertionError("HEAD must not build")):
+                head = client.head("/api/workbook", params=params)
+                self.assertEqual(head.status_code, 200)
+                self.assertFalse(cached_path.exists())
+
+            first = client.get("/api/workbook", params=params)
+            self.assertEqual(first.status_code, 200)
+            self.assertTrue(cached_path.is_file())
+            self.assertEqual(cached_path.read_bytes(), first.content)
+
+            with patch("core.report_export.workbook_bytes", side_effect=AssertionError("cache miss")):
+                second = client.get("/api/workbook", params=params)
+                self.assertEqual(second.status_code, 200)
+                self.assertEqual(second.content, first.content)
+
+            cached_path.unlink()
+            with patch("core.server.os.replace", side_effect=OSError("read-only")):
+                readonly_resp = client.get("/api/workbook", params=params)
+                self.assertEqual(readonly_resp.status_code, 200)
+                self.assertEqual(readonly_resp.content, first.content)
+                self.assertFalse(list(cached_path.parent.glob(".*.tmp")))

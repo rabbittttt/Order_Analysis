@@ -53,9 +53,10 @@
     return url;
   }
   async function apiRequest(path, params = {}, options = {}) {
-    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 30000);
+    const {timeoutMs = 30000, ...fetchOptions} = options;
+    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetch(apiUrl(path, params), {credentials:'same-origin', cache:'no-store', ...options, signal:controller.signal});
+      const response = await fetch(apiUrl(path, params), {credentials:'same-origin', cache:'no-store', ...fetchOptions, signal:controller.signal});
       if (!response.ok) {
         const detail = await response.json().catch(() => ({}));
         const error = new Error(typeof detail.detail === 'string' ? detail.detail : `请求失败（${response.status}）`);
@@ -2226,7 +2227,7 @@
     if(DYNAMIC){
       button.disabled=true;
       try{
-        const response=await apiRequest('export/csv',rawParams()),blob=await response.blob();
+        const response=await apiRequest('export/csv',rawParams(),{timeoutMs:180000}),blob=await response.blob();
         const base=(file?.name||'底表').replace(/\.xlsx?$/i,'').replace(/[\\/:*?"<>|]/g,'_');
         downloadBlob(blob,`${base}_${(sheet?.name||'Sheet').replace(/[\\/:*?"<>|]/g,'_')}.csv`);showToast('已导出筛选结果');
       }catch(error){showToast(error.message)}finally{button.disabled=false}
@@ -2238,7 +2239,7 @@
   async function exportRawWorkbook(file,button){
     button.disabled=true;button.textContent='正在导出…';
     try{
-      if(DYNAMIC){const response=await apiRequest('workbook',{file:state.rawFile});downloadBlob(await response.blob(),file.name);showToast(file?.report_revision?'已导出全部数据表':'已导出整个 Excel，包含全部 Sheet');return;}
+      if(DYNAMIC){const response=await apiRequest('workbook',{file:state.rawFile},{timeoutMs:180000});downloadBlob(await response.blob(),file.name);showToast(file?.report_revision?'已导出全部数据表':'已导出整个 Excel，包含全部 Sheet');return;}
       const b64=RAW_BLOCKS[file?.workbook_key];
       if(!b64)throw new Error('整表文件不可用');
       // Yield before decoding so the loading state is painted. Chunking avoids
