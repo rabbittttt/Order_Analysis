@@ -1381,11 +1381,13 @@ class WorkbookStore:
             LOGGER.warning("输入目录中没有找到 .xlsx 文件: %s", self.input_dir)
         from .order_source import PublishedReport, load_reports
         reports = load_reports(paths)
-        self.report_subjects = {compact_text(s.subject): s for book in reports.values() for s in book.worksheets}
+        self.report_subjects = {compact_text(s.subject): s for name, book in reports.items()
+                                if name.casefold() not in raw_only for s in book.worksheets if hasattr(s, "subject")}
         hits = 0
         for path in paths:
             if isinstance(path, PublishedReport):
-                self.items.append(WorkbookItem(path=path, workbook=reports[path.name]))
+                items = self.raw_only_items if path.name.casefold() in raw_only else self.items
+                items.append(WorkbookItem(path=path, workbook=reports[path.name]))
                 continue
             try:
                 started = perf_counter()

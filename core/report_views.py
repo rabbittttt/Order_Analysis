@@ -5,6 +5,8 @@ the same published report. Dates, option counts and ratios stay typed.
 """
 from collections import defaultdict
 import json
+import math
+import re
 from typing import NamedTuple
 
 from .excel import WorkbookView
@@ -347,4 +349,75 @@ def report_view(conn, record):
         existing_titles.add(sheet.title)
     if not sheets or len({sheet.title for sheet in sheets}) != len(sheets):
         raise ValueError(f"{record['file_name']} 无可用数据或主体与期次重名")
+    return WorkbookView(sheets)
+
+
+class SummaryTable:
+    """Read-only table view for sales-summary.sqlite3; never enters subject discovery."""
+
+    sheet_state = "visible"
+
+    def __init__(self, title, headers, data_rows, row_types):
+        self.title = title
+        self.headers = tuple(headers)
+        self.rows = [self.headers, *data_rows]
+        self._types = row_types
+        self.max_row = len(self.rows)
+        self.max_column = max((len(row) for row in self.rows), default=0)
+
+    def displayed(self):
+        yield [str(value) if value is not None else "" for value in self.headers]
+        for values, types_map in zip(self.rows[1:], self._types):
+            out = []
+            for col_idx, value in enumerate(values):
+                if value is None:
+                    out.append("")
+                else:
+                    cell_type = types_map.get(str(col_idx))
+                    if cell_type == "bool":
+                        out.append("TRUE" if value else "FALSE")
+                    elif cell_type in ("datetime", "date") and isinstance(value, str):
+                        out.append(value[:-9] if value.endswith("T00:00:00") else value.replace("T", " "))
+                    elif isinstance(value, float) and not math.isfinite(value):
+                        out.append("")
+                    else:
+                        out.append(value)
+            yield out
+
+
+def forecast_summary_view(conn, expected_version=None):
+    version_row = conn.execute("PRAGMA user_version").fetchone()
+    if not version_row or version_row[0] != 2:
+        raise ValueError("不支持的销量汇总数据库版本")
+    editions = conn.execute("SELECT signature, contents_sha256 FROM _forecast_edition").fetchall()
+    if len(editions) != 1:
+        raise ValueError("销量汇总数据库版本记录无效")
+    signature, contents_sha256 = editions[0]
+    if not isinstance(signature, str) or not signature or not isinstance(contents_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", contents_sha256):
+        raise ValueError("销量汇总数据库校验信息无效")
+    if expected_version is not None and f"fs2:{contents_sha256}" != expected_version:
+        raise ValueError("销量数据汇总已变更，等待下次刷新")
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    meta_rows = conn.execute("SELECT name, headers, rows FROM _forecast_sheets ORDER BY rowid").fetchall()
+    if not meta_rows:
+        raise ValueError("销量汇总数据库缺少工作表目录")
+    sheets = []
+    for name, headers_json, expected_rows in meta_rows:
+        if name not in tables or not isinstance(expected_rows, int) or expected_rows < 1:
+            raise ValueError(f"销量汇总工作表目录无效：{name}")
+        headers = json.loads(headers_json)
+        if not isinstance(headers, list) or not headers:
+            raise ValueError(f"销量汇总工作表表头无效：{name}")
+        quoted = '"' + name.replace('"', '""') + '"'
+        fetched = conn.execute(f"SELECT * FROM {quoted} ORDER BY _excel_row").fetchall()
+        # _forecast_sheets.rows counts the header row plus all data rows.
+        if len(fetched) != expected_rows - 1:
+            raise ValueError(f"销量汇总数据不完整：{name}")
+        data_rows = []
+        row_types = []
+        for row in fetched:
+            types_raw = row[1]
+            row_types.append(json.loads(types_raw) if types_raw else {})
+            data_rows.append(tuple(row[2:]))
+        sheets.append(SummaryTable(name, headers, data_rows, row_types))
     return WorkbookView(sheets)

@@ -31,7 +31,7 @@ def is_input_workbook(filename: str) -> bool:
 
 def order_workbooks(directory: Path, *, frozen: bool = False, signature=None) -> list[Path | PublishedReport]:
     """Select once for live inputs. Worker snapshots are already resolved."""
-    from .order_source import ORDER_FILES, frozen_reports, resolve_files
+    from .order_source import ORDER_FILES, forecast_summary_report, frozen_reports, mode, resolve_files
 
     paths = directory.iterdir() if frozen else resolve_files(directory, required=ORDER_FILES)
     workbooks = []
@@ -46,6 +46,12 @@ def order_workbooks(directory: Path, *, frozen: bool = False, signature=None) ->
             workbooks.append(path)
     if frozen and signature:
         workbooks.extend(frozen_reports(signature))
+    elif not frozen:
+        db_summary = forecast_summary_report(directory)
+        if db_summary is not None:
+            summary = db_summary
+        elif mode() == "database":
+            summary = None
     if summary is not None:
         workbooks.append(summary)
     if not workbooks and not directory.is_dir():
@@ -81,8 +87,11 @@ def verify_sales_summary(signature: dict) -> None:
     actual = None
     for path in live:
         if path.name.casefold() == SALES_SUMMARY.casefold():
-            stat = path.stat()
-            actual = (stat.st_size, stat.st_mtime_ns)
+            if isinstance(path, PublishedReport):
+                actual = (0, path.saved_ns)
+            else:
+                stat = path.stat()
+                actual = (stat.st_size, stat.st_mtime_ns)
             break
     if actual != (tuple(expected[1:3]) if expected is not None else None):
         raise SalesSummaryRefreshing("销量数据汇总已替换，等待正式文件稳定后重新生成")

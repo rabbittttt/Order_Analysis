@@ -13,7 +13,9 @@ from io import BytesIO
 from core.data_paths import order_workbooks, verify_sales_summary, SalesSummaryRefreshing
 from core.excel import WorkbookStore, parse_metric_sheet
 from core.order_reports import catalog, open_source
-from core.order_source import ORDER_FILES, PublishedReport, SourceError, database_path
+from core.order_source import (
+    ORDER_FILES, PublishedReport, SourceError, database_path, forecast_summary_database_path,
+)
 from core.report_export import workbook_bytes
 from core.sync import copy_stable_inputs, refresh_key, source_signature
 from modules.cancellation import _parse_daily_retreat, CancellationModule
@@ -46,7 +48,7 @@ class PublishedInputTests(TestCase):
         self.root = Path(tmp.name)
         self.src = self.root / "shared" / "订单汇总"
         self.src.mkdir(parents=True)
-        env = patch.dict(os.environ, ORDER_SOURCE_MODE="auto", ORDER_PREPROCESS_DB="")
+        env = patch.dict(os.environ, ORDER_SOURCE_MODE="auto", ORDER_PREPROCESS_DB="", FORECAST_SUMMARY_DB="")
         env.start()
         self.addCleanup(env.stop)
         self.path = database_path(self.src)
@@ -263,3 +265,141 @@ class PublishedInputTests(TestCase):
         from modules.option_fee import OptionFeeModule
         board = OptionFeeModule().build(store, Subject("b", "问界", "brand", "问界"))
         self.assertIsNotNone(board)
+
+    def _seed_forecast_summary(self, *, contents_sha256="c" * 64, user_version=2, row_count_override=None):
+        import json
+        summary_db = forecast_summary_database_path(self.src)
+        summary_db.parent.mkdir(parents=True, exist_ok=True)
+        summary_db.unlink(missing_ok=True)
+        with closing(sqlite3.connect(summary_db)) as conn:
+            conn.execute(f"PRAGMA user_version={user_version}")
+            conn.executescript("""
+                DROP TABLE IF EXISTS _forecast_sheets;
+                DROP TABLE IF EXISTS _forecast_edition;
+                DROP TABLE IF EXISTS "说明与来源";
+                DROP TABLE IF EXISTS "车型基本信息";
+                CREATE TABLE _forecast_sheets (name TEXT PRIMARY KEY, headers TEXT, types TEXT, rows INTEGER);
+                CREATE TABLE _forecast_edition (source_sha256 TEXT, signature TEXT, metadata TEXT, metadata_sha256 TEXT, contents_sha256 TEXT);
+                CREATE TABLE "说明与来源" (_excel_row INTEGER PRIMARY KEY, _excel_types TEXT, "类型" TEXT, "内容" TEXT);
+                CREATE TABLE "车型基本信息" (_excel_row INTEGER PRIMARY KEY, _excel_types TEXT, "代际名" TEXT, "启用" INTEGER, "上市日期" TEXT, "备注");
+            """)
+            conn.execute("INSERT INTO _forecast_sheets VALUES(?,?,?,?)",
+                         ("说明与来源", json.dumps(["类型", "内容"], ensure_ascii=False), None, 2))
+            conn.execute("INSERT INTO _forecast_sheets VALUES(?,?,?,?)",
+                         ("车型基本信息", json.dumps(["代际名", "启用", "上市日期", "备注"], ensure_ascii=False), None,
+                          3 if row_count_override is None else row_count_override))
+            conn.execute("INSERT INTO _forecast_edition VALUES(?,?,?,?,?)",
+                         (None, "sig-1", "{}", "d" * 64, contents_sha256))
+            conn.execute('INSERT INTO "说明与来源" VALUES(?,?,?,?)', (2, None, "口径", "测试说明"))
+            conn.execute('INSERT INTO "车型基本信息" VALUES(?,?,?,?,?,?)',
+                         (2, json.dumps({"1": "bool", "2": "datetime"}), "测试车型 A", 1, "2026-07-01T00:00:00", None))
+            conn.execute('INSERT INTO "车型基本信息" VALUES(?,?,?,?,?,?)',
+                         (3, json.dumps({"1": "bool", "2": "datetime"}), "测试车型 B", 0, "2026-07-01T14:30:00", 123.5))
+            conn.commit()
+        return summary_db
+
+    def test_sales_summary_sqlite_preferred_and_isolated(self):
+        import base64
+        from fastapi.testclient import TestClient
+        from core.data_paths import SALES_SUMMARY
+        from core.server import create_app
+        from main import build
+
+        summary_db = self._seed_forecast_summary()
+        stale_xlsx = self.src / SALES_SUMMARY
+        stale_xlsx.write_bytes(b"corrupt xlsx")
+
+        chosen = {p.name: p for p in order_workbooks(self.src)}
+        self.assertIsInstance(chosen[SALES_SUMMARY], PublishedReport)
+        self.assertEqual(chosen[SALES_SUMMARY].database, summary_db)
+        self.assertEqual(chosen[SALES_SUMMARY].version, "fs2:" + "c" * 64)
+
+        sig = source_signature(self.src)
+        self.assertEqual(sig["database_versions"][SALES_SUMMARY], "fs2:" + "c" * 64)
+        frozen = self.root / "frozen"
+        frozen.mkdir()
+        copy_stable_inputs(self.src, frozen, sig)
+        self.assertFalse(list(frozen.rglob("*.xlsx")))
+
+        runtime = self.root / "runtime"
+        output = self.root / "index.html"
+        with patch("core.excel.load_workbook", side_effect=AssertionError("must not open xlsx")):
+            offline, _ = build(self.src, self.root / "offline.html", static=True)
+            build(self.src, output, runtime_dir=runtime, publish_only=True)
+
+        self.assertNotIn("测试车型 A", [s["name"] for s in offline["subjects"]])
+        self.assertNotIn("测试车型 B", [s["name"] for s in offline["subjects"]])
+
+        with TestClient(create_app(runtime, self.root / "state"), base_url="http://localhost") as client:
+            catalog_data = client.get("/api/catalog").json()
+            files = catalog_data["raw_files"]
+            self.assertEqual(files, offline["raw_files"])
+            names = [f["name"] for f in files]
+            self.assertIn(SALES_SUMMARY, names)
+            idx = names.index(SALES_SUMMARY)
+            entry = files[idx]
+            self.assertEqual(entry["report_revision"], "fs2:" + "c" * 64)
+            self.assertEqual([s["name"] for s in entry["sheets"]], ["说明与来源", "车型基本信息"])
+
+            params = {"dataset": catalog_data["dataset_id"], "file": idx, "sheet": 1}
+            raw_data = client.get("/api/raw", params=params).json()
+            self.assertEqual(raw_data["rows"][0], ["代际名", "启用", "上市日期", "备注"])
+            self.assertEqual(raw_data["rows"][1], ["测试车型 A", "TRUE", "2026-07-01", ""])
+            self.assertEqual(raw_data["rows"][2], ["测试车型 B", "FALSE", "2026-07-01 14:30:00", 123.5])
+
+            csv_text = client.get("/api/export/csv", params=params).text
+            self.assertIn("TRUE", csv_text)
+            self.assertIn("2026-07-01 14:30:00", csv_text)
+
+            for content in (
+                client.get("/api/workbook", params={"dataset": params["dataset"], "file": idx}).content,
+                base64.b64decode(offline["raw_blocks"][entry["workbook_key"]]),
+            ):
+                with closing(load_workbook(BytesIO(content))) as exported:
+                    self.assertEqual(exported.sheetnames, ["说明与来源", "车型基本信息"])
+                    self.assertEqual(list(exported["车型基本信息"].values)[1],
+                                     ("测试车型 A", "TRUE", "2026-07-01", None))
+
+        stale_xlsx.write_bytes(b"still ignored")
+        self.assertEqual(refresh_key(sig), refresh_key(source_signature(self.src)))
+        stale_xlsx.unlink()
+        self.assertEqual(refresh_key(sig), refresh_key(source_signature(self.src)))
+
+        frozen_inputs = order_workbooks(frozen, frozen=True, signature=sig)
+        self._seed_forecast_summary(contents_sha256="e" * 64)
+        self.assertNotEqual(refresh_key(sig), refresh_key(source_signature(self.src)))
+        with self.assertRaises(SalesSummaryRefreshing):
+            verify_sales_summary(sig)
+        with self.assertRaises(SourceError):
+            WorkbookStore(frozen).load(paths=frozen_inputs)
+
+    def test_sales_summary_fallback_and_fail_closed(self):
+        from core.data_paths import SALES_SUMMARY
+
+        xlsx = self.src / SALES_SUMMARY
+        xlsx.write_bytes(b"excel summary")
+        summary_db = forecast_summary_database_path(self.src)
+        self.assertFalse(summary_db.exists())
+
+        auto_chosen = {p.name: p for p in order_workbooks(self.src)}
+        self.assertEqual(auto_chosen[SALES_SUMMARY], xlsx)
+        with patch.dict(os.environ, ORDER_SOURCE_MODE="database"), patch("core.order_source.resolve_files", return_value=[xlsx]):
+            db_chosen = {p.name: p for p in order_workbooks(self.src)}
+            self.assertNotIn(SALES_SUMMARY, db_chosen)
+
+        self._seed_forecast_summary()
+        with patch.dict(os.environ, ORDER_SOURCE_MODE="excel"), patch("sqlite3.connect", side_effect=AssertionError):
+            excel_chosen = {p.name: p for p in order_workbooks(self.src)}
+            self.assertEqual(excel_chosen[SALES_SUMMARY], xlsx)
+
+        summary_db.write_bytes(b"broken")
+        with self.assertRaises(SourceError):
+            order_workbooks(self.src)
+
+        self._seed_forecast_summary(user_version=1)
+        with self.assertRaises(SourceError):
+            order_workbooks(self.src)
+
+        self._seed_forecast_summary(row_count_override=99)
+        with self.assertRaises(SourceError):
+            WorkbookStore(self.src).load()

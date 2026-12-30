@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from .data_paths import SALES_SUMMARY
 from .order_reports import catalog, open_source
 
 ORDER_FILES = tuple(f"鸿蒙智行{name}.xlsx" for name in (
@@ -44,39 +45,55 @@ def frozen_reports(signature):
         version = versions.get(name, "")
         if version.startswith("op2:"):
             yield PublishedReport(name, database_path(signature["directory"]), version, saved_ns)
+        elif version.startswith("fs2:"):
+            yield PublishedReport(name, forecast_summary_database_path(signature["directory"]), version, saved_ns)
 
 
 def load_reports(paths):
     selected = [p for p in paths if isinstance(p, PublishedReport)]
     if not selected:
         return {}
-    from .report_views import report_view
-    db = selected[0].database
+    from .report_views import forecast_summary_view, report_view
+    op2_refs = [p for p in selected if p.version.startswith("op2:")]
+    fs2_refs = [p for p in selected if p.version.startswith("fs2:")]
     books = {}
-    with open_source(db) as conn:
-        current = catalog(conn)
-        for ref in selected:
-            row = current.get(ref.name)
-            if not row or ref != PublishedReport.from_record(db, row):
-                raise SourceError(f"{ref.name} 报表已变更，等待下次刷新")
-            books[ref.name] = report_view(conn, row)
-    # Independently published reports can straddle a display-name change.
-    # Use the latest name for a stable key and fail closed on ambiguous aliases.
-    from .excel import compact_text
-    names, keys = {}, {}
-    for ref in sorted(selected, key=lambda entry: entry.saved_ns):
-        for sheet in books[ref.name].worksheets:
-            names[sheet.subject_key] = sheet.subject
-    for book in books.values():
-        for sheet in book.worksheets:
-            name = names[sheet.subject_key]
-            if keys.setdefault(compact_text(name), sheet.subject_key) != sheet.subject_key:
-                raise SourceError(f"主体 {name} 对应不同业务编码，请核对映射")
-            sheet.title = name + sheet.title[len(sheet.subject):]
-            sheet.subject = name
-            for member in sheet.members:
-                member["name"] = names.get(member["member_key"], member["name"])
-        book.sheetnames = [s.title for s in book.worksheets]
+    if op2_refs:
+        db = op2_refs[0].database
+        with open_source(db) as conn:
+            current = catalog(conn)
+            for ref in op2_refs:
+                row = current.get(ref.name)
+                if not row or ref != PublishedReport.from_record(db, row):
+                    raise SourceError(f"{ref.name} 报表已变更，等待下次刷新")
+                books[ref.name] = report_view(conn, row)
+        # Independently published reports can straddle a display-name change.
+        # Use the latest name for a stable key and fail closed on ambiguous aliases.
+        from .excel import compact_text
+        names, keys = {}, {}
+        for ref in sorted(op2_refs, key=lambda entry: entry.saved_ns):
+            for sheet in books[ref.name].worksheets:
+                names[sheet.subject_key] = sheet.subject
+        for ref in op2_refs:
+            book = books[ref.name]
+            for sheet in book.worksheets:
+                name = names[sheet.subject_key]
+                if keys.setdefault(compact_text(name), sheet.subject_key) != sheet.subject_key:
+                    raise SourceError(f"主体 {name} 对应不同业务编码，请核对映射")
+                sheet.title = name + sheet.title[len(sheet.subject):]
+                sheet.subject = name
+                for member in sheet.members:
+                    member["name"] = names.get(member["member_key"], member["name"])
+            book.sheetnames = [s.title for s in book.worksheets]
+    for ref in fs2_refs:
+        try:
+            with open_source(ref.database) as conn:
+                books[ref.name] = forecast_summary_view(conn, expected_version=ref.version)
+        except SourceError:
+            raise
+        except ValueError as exc:
+            raise SourceError(str(exc)) from exc
+        except (OSError, sqlite3.Error, KeyError, TypeError, OverflowError) as exc:
+            raise SourceError(f"销量汇总数据库读取失败，请稍后重试（{type(exc).__name__}）") from exc
     return books
 
 
@@ -95,6 +112,45 @@ def database_path(directory):
     if configured:
         return (base / Path(configured).expanduser()).resolve()
     return base / "database" / "order-preprocess" / "order-preprocess.sqlite3"
+
+
+def forecast_summary_database_path(directory):
+    base = Path(directory).resolve().parent.parent
+    configured = os.getenv("FORECAST_SUMMARY_DB", "").strip()
+    if configured:
+        return (base / Path(configured).expanduser()).resolve()
+    return base / "database" / "forecast" / "sales-summary.sqlite3"
+
+
+def forecast_summary_report(directory):
+    if mode() == "excel":
+        return None
+    db = forecast_summary_database_path(directory)
+    try:
+        stat = db.stat()
+    except FileNotFoundError:
+        return None
+    try:
+        with open_source(db) as conn:
+            version_row = conn.execute("PRAGMA user_version").fetchone()
+            if not version_row or version_row[0] != 2:
+                raise ValueError("不支持的销量汇总数据库版本")
+            editions = conn.execute("SELECT signature, contents_sha256 FROM _forecast_edition").fetchall()
+            if len(editions) != 1:
+                raise ValueError("销量汇总数据库版本记录无效")
+            signature, contents_sha256 = editions[0]
+            if not isinstance(signature, str) or not signature or not isinstance(contents_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", contents_sha256):
+                raise ValueError("销量汇总数据库校验信息无效")
+            sheet_count = conn.execute("SELECT COUNT(*) FROM _forecast_sheets").fetchone()[0]
+            if not sheet_count or sheet_count <= 0:
+                raise ValueError("销量汇总数据库缺少工作表")
+        return PublishedReport(SALES_SUMMARY, db, f"fs2:{contents_sha256}", stat.st_mtime_ns)
+    except SourceError:
+        raise
+    except ValueError as exc:
+        raise SourceError(f"销量汇总数据库读取失败：{exc}") from exc
+    except (OSError, sqlite3.Error, KeyError, TypeError, OverflowError) as exc:
+        raise SourceError(f"销量汇总数据库读取失败，请稍后重试（{type(exc).__name__}）") from exc
 
 
 def family(name):
