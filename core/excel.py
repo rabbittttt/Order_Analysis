@@ -1381,8 +1381,19 @@ class WorkbookStore:
             LOGGER.warning("输入目录中没有找到 .xlsx 文件: %s", self.input_dir)
         from .order_source import PublishedReport, load_reports
         reports = load_reports(paths)
-        self.report_subjects = {compact_text(s.subject): s for name, book in reports.items()
-                                if name.casefold() not in raw_only for s in book.worksheets if hasattr(s, "subject")}
+        self.report_subjects = {}
+        for name, book in reports.items():
+            if name.casefold() in raw_only:
+                continue
+            for sheet in book.worksheets:
+                if not hasattr(sheet, "subject"):
+                    continue
+                key = compact_text(sheet.subject)
+                if not getattr(sheet, "_subject_suffix", ""):
+                    self.report_subjects[key] = sheet
+                    self.report_subjects.setdefault(compact_text(str(sheet.subject_key).split(":", 1)[-1]), sheet)
+                else:
+                    self.report_subjects.setdefault(key, sheet)
         hits = 0
         for path in paths:
             if isinstance(path, PublishedReport):
@@ -1547,6 +1558,9 @@ class WorkbookStore:
                 if not include_charts and "图表" in sheet.title:
                     continue
                 sheet_name = getattr(sheet, "subject", None) or sheet_subject(sheet.title)
+                suffix_tag = getattr(sheet, "_subject_suffix", "")
+                if suffix_tag and sheet_name.endswith(suffix_tag):
+                    sheet_name = sheet_name[:-len(suffix_tag)]
                 if any(marker in keyword for marker in ("首销期订单节奏", "小订退订")):
                     from core.model_identity import generation_records, parent_generation
                     records = generation_records(self.input_dir)

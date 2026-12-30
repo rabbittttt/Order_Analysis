@@ -70,16 +70,31 @@ def load_reports(paths):
         # Use the latest name for a stable key and fail closed on ambiguous aliases.
         from .excel import compact_text
         names, keys = {}, {}
+
+        def shared(code):
+            return compact_text(str(code).split(":", 1)[-1])
+
         for ref in sorted(op2_refs, key=lambda entry: entry.saved_ns):
             for sheet in books[ref.name].worksheets:
                 names[sheet.subject_key] = sheet.subject
+        for code in list(names):
+            names.setdefault(shared(code), names[code])
         for ref in op2_refs:
             book = books[ref.name]
             for sheet in book.worksheets:
                 name = names[sheet.subject_key]
+                # Map both display name and prefix-stripped key to the subject key;
+                # distinct views with suffixed display names (e.g. "#月" -> "_月") keep their own display name.
                 if keys.setdefault(compact_text(name), sheet.subject_key) != sheet.subject_key:
                     raise SourceError(f"主体 {name} 对应不同业务编码，请核对映射")
-                sheet.title = name + sheet.title[len(sheet.subject):]
+                shared_key = shared(sheet.subject_key)
+                if compact_text(name) != shared_key:
+                    keys.setdefault(shared_key, sheet.subject_key)
+                if name != names.get(shared_key, name):
+                    names[shared_key] = name
+                subject_suffix = getattr(sheet, "_subject_suffix", "")
+                base_name = name[:-len(subject_suffix)] if subject_suffix and name.endswith(subject_suffix) else name
+                sheet.title = base_name + sheet._suffix if hasattr(sheet, "_suffix") else name + sheet.title[len(sheet.subject):]
                 sheet.subject = name
                 for member in sheet.members:
                     member["name"] = names.get(member["member_key"], member["name"])

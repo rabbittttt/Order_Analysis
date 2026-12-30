@@ -114,10 +114,13 @@ def discover_subjects(store: WorkbookStore) -> list[Subject]:
         for sheet in item.workbook.worksheets:
             if not hasattr(sheet, "subject_key"):
                 continue
-            name = parent_generation(sheet.subject, records)
+            suffix = getattr(sheet, "_subject_suffix", "")
+            raw_subject = sheet.subject[:-len(suffix)] if suffix and sheet.subject.endswith(suffix) else sheet.subject
+            name = parent_generation(raw_subject, records)
             key = compact_text(name)
             names[key] = name
-            declared[key] = sheet
+            if not suffix or key not in declared:
+                declared[key] = sheet
     subjects = []
     for name in names.values():
         meta = declared.get(compact_text(name))

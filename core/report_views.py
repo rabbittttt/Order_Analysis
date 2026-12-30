@@ -27,9 +27,12 @@ class _Cell(NamedTuple):
 class ReportTable:
     """Keep dense values by row, without allocating an Excel cell per observation."""
 
-    def __init__(self, series, suffix):
+    def __init__(self, series, suffix, subject_suffix=""):
         self.title = series["name"] + suffix
-        self.subject = series["name"]
+        self._suffix = suffix
+        self._subject_suffix = subject_suffix
+        # subject_suffix distinguishes co-existing grains of the same subject (e.g. funnel week vs month).
+        self.subject = series["name"] + subject_suffix
         self.subject_key = series["subject_key"]
         self.scope = series["scope"]
         self.brand = series["brand"]
@@ -185,7 +188,9 @@ def _launch(s):
 
 def _funnel(s):
     from modules.conversion import STAGES
-    sheet = ReportTable(s, _by(s))
+    # Same-subject funnel week/month views carry "#月" on the month series key while sharing the same name in DB.
+    subject_suffix = "_" + _GRAINS[s["grain"]] if s["subject_key"].endswith("#月") else ""
+    sheet = ReportTable(s, _by(s), subject_suffix)
     sheet.append(["周期", *STAGES, "大定到交车锁单天数", "交车锁单到交付天数"])
     sheet.append(["", *(["数量"] * len(STAGES)), "天", "天"])
     facts = {r["period_no"]: r for r in s["funnel"]}
