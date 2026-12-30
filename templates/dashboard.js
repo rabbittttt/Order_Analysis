@@ -2239,7 +2239,7 @@
   async function exportRawWorkbook(file,button){
     button.disabled=true;button.textContent='正在导出…';
     try{
-      if(DYNAMIC){const response=await apiRequest('workbook',{file:state.rawFile},{timeoutMs:180000});downloadBlob(await response.blob(),file.name);showToast(file?.report_revision?'已导出全部数据表':'已导出整个 Excel，包含全部 Sheet');return;}
+      if(DYNAMIC){const response=await apiRequest('workbook',{file:state.rawFile},{timeoutMs:180000});downloadBlob(await response.blob(),(file.name||'底表.xlsx').replace(/[\\/:*?"<>|]/g,'_'));showToast(file?.report_revision?'已导出全部数据表':'已导出整个 Excel，包含全部 Sheet');return;}
       const b64=RAW_BLOCKS[file?.workbook_key];
       if(!b64)throw new Error('整表文件不可用');
       // Yield before decoding so the loading state is painted. Chunking avoids

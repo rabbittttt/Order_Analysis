@@ -74,9 +74,9 @@ def _write_sheet_xml(rows) -> bytes:
                 if math.isfinite(value):
                     cell_append(f'<c r="{ref}"><v>{value}</v></c>')
             else:
-                text = _ILLEGAL_XML.sub("", str(value))
+                text = _ILLEGAL_XML.sub("", str(value)).replace("\r\n", "\n").replace("\r", "\n")
                 escaped = escape(text)
-                if text[:1].isspace() or text[-1:].isspace() or "\n" in text or "\r" in text or "\t" in text:
+                if text[:1].isspace() or text[-1:].isspace() or "  " in text or "\n" in text or "\t" in text:
                     cell_append(f'<c r="{ref}" t="inlineStr"><is><t xml:space="preserve">{escaped}</t></is></c>')
                 else:
                     cell_append(f'<c r="{ref}" t="inlineStr"><is><t>{escaped}</t></is></c>')

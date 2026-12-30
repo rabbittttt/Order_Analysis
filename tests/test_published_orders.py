@@ -422,8 +422,8 @@ class PublishedInputTests(TestCase):
     def test_workbook_bytes_handles_types_escaping_and_wide_sheets(self):
         long_title = "超长工作表标题" * 6
         row_values = [True, False, 42, 3.5, float("nan"), float("inf"),
-                      "=SUM(1,2)", " 前后空格\n换行\t制表 ", 'a&b<c>"d"', "", None,
-                      *range(20)]
+                      "=SUM(1,2)", " 前后空格\r\n换行\t制表 ", 'a&b<c>"d"', "", None,
+                      "双  空格", *range(20)]
         data = workbook_bytes([
             (long_title, [row_values]),
             (long_title.upper(), [["ok"]]),
@@ -445,7 +445,8 @@ class PublishedInputTests(TestCase):
             self.assertEqual(ws["I1"].value, 'a&b<c>"d"')
             self.assertIsNone(ws["J1"].value)
             self.assertIsNone(ws["K1"].value)
-            self.assertEqual(ws["AE1"].value, 19)
+            self.assertEqual(ws["L1"].value, "双  空格")
+            self.assertEqual(ws["AF1"].value, 19)
             self.assertEqual(book.worksheets[2]["A1"].data_type, "s")
             self.assertEqual(book.worksheets[2]["A1"].value, "=label")
 
