@@ -18,6 +18,13 @@ from core.model_identity import STAGE_SOURCE_PATH
 
 SUMMARY_NAME = "鸿蒙智行销量数据汇总.xlsx"
 
+def setUpModule():
+    # These fixtures create workbooks only. Keep the application default independent.
+    from unittest import enterModuleContext
+    from unittest.mock import patch
+    enterModuleContext(patch.dict("os.environ", ORDER_SOURCE_MODE="excel"))
+
+
 class OrderProjectIsolationTests(TestCase):
     def write_book(self, path, sheet_name):
         book = Workbook()

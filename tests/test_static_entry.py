@@ -32,6 +32,13 @@ def write_order_books(source):
         book.close()
 
 
+def setUpModule():
+    # These fixtures create workbooks only. Keep the application default independent.
+    from unittest import enterModuleContext
+    from unittest.mock import patch
+    enterModuleContext(patch.dict("os.environ", ORDER_SOURCE_MODE="excel"))
+
+
 class StaticEntryTests(TestCase):
     def test_static_and_dynamic_default_outputs_are_distinct(self):
         with patch('sys.argv', ['main.py']):

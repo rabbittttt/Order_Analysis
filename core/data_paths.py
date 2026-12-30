@@ -54,10 +54,9 @@ def order_workbooks(directory: Path, *, frozen: bool = False, signature=None) ->
 
 
 def database_versions(directory: Path, paths: list[Path]) -> dict:
-    """Compare pinned report IDs and the legacy materialized file revisions."""
+    """Only contract reports have a published database identity."""
     from .order_source import PublishedReport
-    return {p.name: p.version if isinstance(p, PublishedReport) else p.parent.name
-            for p in paths if isinstance(p, PublishedReport) or p.parent != directory}
+    return {p.name: p.version for p in paths if isinstance(p, PublishedReport)}
 
 
 def verify_sales_summary(signature: dict) -> None:

@@ -11,6 +11,13 @@ from core.renderer import b64gzip, pack_dashboard, render_dynamic_dashboard
 
 TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
 
+def setUpModule():
+    # These fixtures create workbooks only. Keep the application default independent.
+    from unittest import enterModuleContext
+    from unittest.mock import patch
+    enterModuleContext(patch.dict("os.environ", ORDER_SOURCE_MODE="excel"))
+
+
 class DynamicOutputTests(TestCase):
     def manifest(self):
         return {"meta": {"input_dir": "private", "generated_at": "2026-11-10"},

@@ -46,7 +46,7 @@ def choose_input_directory() -> Path | None:
         try:
             source = source.resolve()
             selected = mode()
-            if selected == "sqlite" or (selected == "auto" and database_path(source).is_file()):
+            if selected == "database" or (selected == "auto" and database_path(source).is_file()):
                 return source  # The generator validates the selected database and report families.
             if not source.is_dir():
                 print(f"目录不存在：{source}")

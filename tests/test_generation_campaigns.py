@@ -27,6 +27,13 @@ def records():
             for name, month in ((ULTRA, 5), (PRO, 8))]
 
 
+def setUpModule():
+    # These fixtures create workbooks only. Keep the application default independent.
+    from unittest import enterModuleContext
+    from unittest.mock import patch
+    enterModuleContext(patch.dict("os.environ", ORDER_SOURCE_MODE="excel"))
+
+
 class GenerationCampaignTests(TestCase):
     def test_explicit_small_publication_synonym_does_not_borrow_launch_period(self):
         from pathlib import Path
