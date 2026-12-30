@@ -13,9 +13,9 @@
   // raw（底表中心）固定排在最后，任何主体都可用
   "module_order": [
     "overview",
-    "channel_analysis",
     "cancellation",
     "launch_rhythm",
+    "channel_analysis",
     "conversion",
     "sku",
     "small_order_mix",
@@ -31,7 +31,7 @@
     "order_mix": "大定选配",
     "lock_mix": "锁单选配",
     "small_order_mix": "小订选配",
-    "conversion": "订单7级转化",
+    "conversion": "订单转化",
     "option_fee": "选配金",
     "sku": "SKU收敛",
     "launch_rhythm": "首销节奏",

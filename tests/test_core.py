@@ -799,6 +799,7 @@ class SubjectParsingTests(unittest.TestCase):
         from core.discovery import MODULE_ORDER
 
         self.assertLess(MODULE_ORDER.index("cancellation"), MODULE_ORDER.index("launch_rhythm"))
+        self.assertEqual(MODULE_ORDER.index("channel_analysis"), MODULE_ORDER.index("launch_rhythm") + 1)
 
     def test_metric_label_is_not_treated_as_a_subject(self):
         self.assertTrue(is_valid_subject_name("尊界"))

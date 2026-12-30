@@ -1024,14 +1024,11 @@
   function isMixModule(moduleId){
     return ['small_order_mix','order_mix','lock_mix'].includes(moduleId);
   }
+  const KPI_MODULES=new Set(['overview','cancellation','launch_rhythm']);
   function renderKpis(items,moduleId){
+    if(moduleId!==undefined&&!KPI_MODULES.has(moduleId))return "";
     let list=items||[];
-    // Existing batches still store the dimension count as a separate KPI.
-    if(isMixModule(moduleId)&&list.length===5){
-      const dimensions=list.find(item=>item.label==='选配维度');
-      if(dimensions)list=list.filter(item=>item!==dimensions).map(item=>
-        item.label==='活跃选配项'?{...item,note:`覆盖 ${dimensions.value} 个选配维度`}:item);
-    }
+    if(!list.length)return "";
     const hasCompare=list.some(item=>item?.comparison?.days||item?.comparison?.status==="available");
     return `<div class="kpis ${list.length===5?"five":""}${hasCompare?"":" compact-kpi"}">${list.map(item=>`<article class="kpi"><span>${esc(item.label)}</span>${outlineIcon(kpiIconPath(item.label),"kpi-icon")}<strong>${item.value==null?"—":fmt(item.value)}</strong><em>${esc(item.unit)}</em><small class="kpi-note">${esc(item.note)}</small>${hasCompare?renderKpiComparison(item):""}</article>`).join("")}</div>`;
   }

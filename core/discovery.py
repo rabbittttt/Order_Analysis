@@ -12,7 +12,7 @@ from core.excel import generation_code, parse_metric_sheet, is_aggregate_generat
 
 
 DEFAULT_MODULE_ORDER = [
-    "overview", "channel_analysis", "cancellation", "launch_rhythm", "conversion", "order_mix",
+    "overview", "cancellation", "launch_rhythm", "channel_analysis", "conversion", "order_mix",
     "lock_mix", "small_order_mix", "option_fee", "sku", "raw",
 ]
 # 保留旧导入名作为只读兼容别名；运行时排序仍以 config.json 为唯一来源。

@@ -638,7 +638,7 @@ button {
 }
 
 .kpis:empty {display:none}
-.kpis:empty+.sections {margin-top:0}
+.kpis:empty+.sections,.sections:first-child {margin-top:0}
 
 .kpi {
   position:relative;
@@ -3065,6 +3065,7 @@ button {
   .kpi-compare {gap:3px 5px;margin-top:8px}
   .kpi-compare em {flex:1 1 100%;margin:0;text-wrap:balance;word-break:keep-all}
   .sections {gap:10px;margin-top:12px}
+  .kpis:empty+.sections,.sections:first-child {margin-top:0}
   .panel {padding:12px}
   .rank-grid {grid-template-columns:1fr}
   .rank-card li,

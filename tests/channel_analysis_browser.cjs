@@ -249,10 +249,9 @@ const keyFor=(channel,period)=>JSON.stringify([channel,period]);
    await page.goto(urlFor(sample));await page.waitForSelector('[data-channel-table="productivity"]');
    await waitForTail(sample.subject+'/'+sample.grain+' first navigation');
    const nav=await page.locator('#moduleNav button').evaluateAll(nodes=>nodes.map(node=>node.dataset.module));
-   equal(sample.subject+' navigation follows overview',nav.indexOf('channel_analysis'),nav.indexOf('overview')+1);
+   equal(sample.subject+' navigation follows launch_rhythm',nav.indexOf('channel_analysis'),nav.indexOf('launch_rhythm')+1);
    equal(sample.subject+'/'+sample.grain+' selected period',await page.locator('#periodSelect').inputValue(),sample.period);
-   const kpis=await page.locator('.kpi>span').allTextContents();
-   equal(sample.subject+'/'+sample.grain+' store metrics',kpis.slice(1,3),sample.grain==='day'?['出单门店数','出单率']:['日均出单门店数','日均出单率']);
+   equal(sample.subject+'/'+sample.grain+' omits KPI cards',await page.locator('.kpi').count(),0);
    verify(sample,await snapshot());
   }
 

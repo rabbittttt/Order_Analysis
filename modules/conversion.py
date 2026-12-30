@@ -87,7 +87,7 @@ def _conversion_columns(sheet) -> tuple[int, int, dict[str, int], int | None, in
 
 class ConversionModule:
     id = "conversion"
-    label = "订单7级转化"
+    label = "订单转化"
 
     def build(self, store: WorkbookStore, subject: Subject) -> Dashboard | None:
         views = {}
