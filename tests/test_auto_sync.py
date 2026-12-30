@@ -359,15 +359,17 @@ class AutoSyncTests(unittest.TestCase):
     def test_service_without_dataset_starts_and_reports_pending(self):
         app = create_app(self.runtime, self.root / 'state', input_dir=self.source,
                          check_seconds=300, stable_seconds=60)
-        with TestClient(app, base_url='http://localhost') as client:
-            self.assertEqual(client.get('/').status_code, 200)
-            self.assertEqual(client.get('/health').status_code, 200)
-            status = client.get('/api/sync').json()
-            self.assertIsNone(status['dataset_id'])
-            self.assertEqual(status['check_seconds'], 300)
-            self.assertEqual(status['stable_seconds'], 60)
-            self.assertNotIn(str(self.source), json.dumps(status))
-            self.assertEqual(client.get('/api/catalog').status_code, 503)
+        with patch.object(AutoSync, '_build', autospec=True,
+                          side_effect=lambda sync, *_: (sync.stop_event.wait(), False)[1]):
+            with TestClient(app, base_url='http://localhost') as client:
+                self.assertEqual(client.get('/').status_code, 200)
+                self.assertEqual(client.get('/health').status_code, 200)
+                status = client.get('/api/sync').json()
+                self.assertIsNone(status['dataset_id'])
+                self.assertEqual(status['check_seconds'], 300)
+                self.assertEqual(status['stable_seconds'], 60)
+                self.assertNotIn(str(self.source), json.dumps(status))
+                self.assertEqual(client.get('/api/catalog').status_code, 503)
 
     def test_signature_is_internal_and_restart_skips_unchanged_input(self):
         expected = source_signature(self.source)
@@ -386,11 +388,45 @@ class AutoSyncTests(unittest.TestCase):
                 self.assertNotIn('source_signature', client.get('/api/catalog').json())
                 build.assert_not_called()
 
+    def test_cold_start_builds_immediately_without_waiting_for_stability(self):
+        sig1 = source_signature(self.source)
+        schedule = RefreshSchedule()
+        self.assertEqual(schedule.observe(sig1, None, 0), (True, 0))
+        stamp = self.book.stat().st_mtime_ns + 2_000_000_000
+        os.utime(self.book, ns=(stamp, stamp))
+        sig2 = source_signature(self.source)
+        self.assertEqual(schedule.observe(sig2, sig1, 0), (False, 60))
+        self.assertEqual(schedule.observe(sig2, sig1, 60), (True, 0))
+
+        os.utime(self.book, ns=(stamp - 2_000_000_000, stamp - 2_000_000_000))
+        sig1 = source_signature(self.source)
+        sync = AutoSync(self.source, self.runtime)
+        published = [None]
+        delays = []
+        built = []
+        def build(sig):
+            built.append(sig)
+            published[0] = sig
+            if len(built) == 1:
+                os.utime(self.book, ns=(stamp, stamp))
+            return True
+        def wait(delay):
+            delays.append(delay)
+            return len(built) == 2
+        with patch.object(sync.stop_event, 'wait', side_effect=wait), \
+             patch('core.sync.published_signature', side_effect=lambda _: published[0]), \
+             patch('core.sync.time.monotonic', side_effect=[0, 10, 70]), \
+             patch.object(sync, '_build', side_effect=build):
+            sync._loop()
+        self.assertEqual(delays, [0, 0, 60, 0])
+        self.assertEqual(built, [sig1, source_signature(self.source)])
+
     def test_shutdown_interrupts_long_wait(self):
         sync = AutoSync(self.source, self.runtime)
         start = time.monotonic()
-        sync.start()
-        sync.stop()
+        with patch('core.sync.published_signature', return_value=source_signature(self.source)):
+            sync.start()
+            sync.stop()
         self.assertLess(time.monotonic() - start, 2)
 
     def test_scheduler_coalesces_changes_after_long_build(self):

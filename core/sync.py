@@ -190,6 +190,9 @@ class RefreshSchedule:
         if refresh_key(signature) == refresh_key(published):
             self.pending = None
             return False, self.check_seconds
+        # Cold starts are immediate when no dataset has been published yet.
+        if published is None and self.pending is None:
+            return True, 0
         if signature != self.pending:
             self.pending, self.since = signature, now
             return False, self.stable_seconds
