@@ -123,6 +123,61 @@ class PublishedInputTests(TestCase):
             self.assertEqual(int(book.active["D2"].value), 10)
             self.assertEqual(book.worksheets[1]["A1"].data_type,"s")
 
+    def test_topic_snapshot_survives_republication_and_keeps_excel_separate(self):
+        import base64
+        from fastapi.testclient import TestClient
+        from openpyxl import Workbook
+        from core.data_paths import SALES_SUMMARY
+        from core.server import create_app
+        from main import build
+
+        summary = self.src / SALES_SUMMARY
+        book = Workbook()
+        book.active.append(["车型", "大定"])
+        book.active.append(["测试", 7])
+        book.save(summary)
+        # A shadow workbook must never replace the published topic or be opened.
+        (self.src / ORDER_FILES[0]).write_bytes(b"stale")
+        runtime = self.root / "runtime"
+        output = self.root / "index.html"
+        offline, _ = build(self.src, self.root / "offline.html", static=True)
+        build(self.src, output, runtime_dir=runtime, publish_only=True)
+        with TestClient(create_app(runtime, self.root / "state"), base_url="http://localhost") as client:
+            catalog = client.get("/api/catalog").json()
+            files = catalog["raw_files"]
+            self.assertEqual(files, offline["raw_files"])
+            names = [f["name"] for f in files]
+            self.assertCountEqual(names, [ORDER_FILES[0], ORDER_FILES[3], SALES_SUMMARY])
+            index = names.index(ORDER_FILES[0])
+            topic = files[index]
+            self.assertTrue(topic["report_revision"].startswith("op2:1:"))
+            self.assertEqual(topic["sheets"][0]["source_sheet"], "问界 M6 2026款 by天")
+            params = {"dataset": catalog["dataset_id"], "file": index}
+            self.db.execute("UPDATE op2_mix SET quantity=77, share=0.77 WHERE item_no=3")
+            self.db.execute("UPDATE op2_report SET revision=? WHERE report_id=1", ("b"*32,))
+            self.db.commit()
+            build(self.src, output, runtime_dir=runtime, publish_only=True)
+            current = client.get("/api/catalog").json()
+            self.assertNotEqual(current["dataset_id"], params["dataset"])
+            latest = client.get("/api/raw", params={**params, "dataset": current["dataset_id"]})
+            self.assertIn("77.00%", latest.text)
+            filtered = dict(params, q="28.00%")
+            rows = client.get("/api/raw", params=filtered).json()
+            self.assertEqual(rows["total"], 1)
+            self.assertEqual(rows["rows"][1][-1], "28.00%")
+            csv = client.get("/api/export/csv", params=filtered).text
+            self.assertIn("28.00%", csv)
+            self.assertNotIn("77.00%", csv)
+            for content in (client.get("/api/workbook", params=params).content,
+                            base64.b64decode(offline["raw_blocks"][topic["workbook_key"]])):
+                with closing(load_workbook(BytesIO(content))) as exported:
+                    self.assertEqual(exported.sheetnames, [topic["sheets"][0]["name"]])
+                    self.assertIn(tuple(rows["rows"][1]), list(exported.active.values))
+            other = names.index(SALES_SUMMARY)
+            self.assertNotIn("report_revision", files[other])
+            self.assertEqual(client.get("/api/workbook", params=dict(params, file=other)).content,
+                             summary.read_bytes())
+
     def test_incomplete_publication_never_reads_shadow_excel(self):
         (self.src / ORDER_FILES[0]).touch()
         self.db.execute("DELETE FROM op2_mix WHERE item_no=1")

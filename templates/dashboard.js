@@ -1094,8 +1094,15 @@
       return renderSection(item,index,appendix);
     }).join('');
   }
+  function rawFileDisplayName(file){
+    const name=String(file?.name||"");
+    return file?.report_revision ? (name.replace(/^鸿蒙智行/,'').replace(/\.xlsx?$/i,'')||name) : name;
+  }
   function renderPanelSource(item,index){
-    return item.source?`<button class="panel-source" data-panel-source="${index}" aria-label="查看${esc(item.title)}的来源数据" title="跳转到底表"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7m0-7-9 9M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg><span>来源数据</span></button>`:"";
+    if(!item.source)return '';
+    const sourceFile=DATA.raw_files.find(file=>file.name===item.source.file);
+    const sourceLabel=sourceFile?.report_revision&&item.source.sheet?` ${rawFileDisplayName(sourceFile)} · ${item.source.sheet}`:'';
+    return `<button class="panel-source" data-panel-source="${index}" aria-label="查看${esc(item.title)}的来源数据${esc(sourceLabel)}" title="跳转到底表${esc(sourceLabel)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7m0-7-9 9M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg><span>来源数据</span></button>`;
   }
   function renderSection(item,index,appendix=''){
     const pieBars=item.kind==='bars'&&item.title==='门店渠道订单量';
@@ -2040,17 +2047,17 @@
     rawRowsCache=rows;rawRowsKey=`${fileIndex}|${sheetIndex}`;
     let visibleRows=DYNAMIC?rows:visibleRawRows(rows,state.rawQuery);
     $("#page").innerHTML=`<div class="raw-layout">
-      <aside class="file-list">${DATA.raw_files.map((item,index)=>`<button data-file="${index}" class="${index===state.rawFile?"active":""}" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>`).join("")}</aside>
+      <aside class="file-list">${DATA.raw_files.map((item,index)=>{const label=rawFileDisplayName(item);return `<button data-file="${index}" class="${index===state.rawFile?"active":""}" title="${escapeHtml(label)}">${escapeHtml(label)}</button>`}).join("")}</aside>
       <section class="raw-main">
         <div class="raw-toolbar">
           <div class="raw-title">
-            <strong title="${escapeHtml(file?.name||"")}">${escapeHtml(file?.name||"")}</strong>
+            <strong title="${escapeHtml(rawFileDisplayName(file))}">${escapeHtml(rawFileDisplayName(file))}</strong>
             <label class="raw-file-picker"><span class="sr-only">选择底表文件</span>
-              <select id="rawFile" aria-label="选择底表文件" title="${escapeHtml(file?.name||"")}">${DATA.raw_files.map((item,index)=>`<option value="${index}"${index===state.rawFile?" selected":""}>${escapeHtml(item.name)}</option>`).join("")}</select>
+              <select id="rawFile" aria-label="选择底表文件" title="${escapeHtml(rawFileDisplayName(file))}">${DATA.raw_files.map((item,index)=>`<option value="${index}"${index===state.rawFile?" selected":""}>${escapeHtml(rawFileDisplayName(item))}</option>`).join("")}</select>
             </label>
             <small>${sheet?.total_rows||0} 行 × ${sheet?.total_cols||0} 列 · <span id="rawMatchCount" role="status" aria-live="polite" title="数据条数不含表头">${DYNAMIC?result.total:Math.max(visibleRows.length-1,0)} 条</span></small>
           </div>
-          <label class="raw-sheet-picker"><span>Sheet</span><select id="rawSheet" title="${escapeHtml(sheet?.name||"")}">${(file?.sheets||[]).map((item,index)=>`<option value="${index}">${escapeHtml(item.name)}</option>`).join("")}</select></label>
+          <label class="raw-sheet-picker"><span>${file?.report_revision?'数据表':'Sheet'}</span><select id="rawSheet" title="${escapeHtml(sheet?.name||"")}">${(file?.sheets||[]).map((item,index)=>`<option value="${index}">${escapeHtml(item.name)}</option>`).join("")}</select></label>
           <button type="button" class="export-button secondary" id="rawFullscreen" aria-pressed="${rawFullscreen}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4a1 1 0 0 1 1-1h5m6 0h5a1 1 0 0 1 1 1v5m0 6v5a1 1 0 0 1-1 1h-5m-6 0H4a1 1 0 0 1-1-1v-5"/></svg><span>${rawFullscreen?'退出全屏':'全屏'}</span>
           </button>
@@ -2066,7 +2073,7 @@
             </div>
             <div class="raw-exports">
               <button class="export-button" id="exportRaw">导出当前数据</button>
-              <button type="button" class="export-button secondary" id="exportRawWorkbook" ${file?.workbook_key?'':'disabled'} title="${file?.workbook_key?'导出该文件的全部 Sheet，保留原文件格式，不受筛选和排序影响':'原始 Excel 文件不可用，请重新生成看板'}">导出整个 Excel</button>
+              <button type="button" class="export-button secondary" id="exportRawWorkbook" ${file?.workbook_key?'':'disabled'} title="${file?.report_revision?'按当前数据库报表导出全部数据表，不受筛选和排序影响':file?.workbook_key?'导出该文件的全部 Sheet，保留原文件格式，不受筛选和排序影响':'原始 Excel 文件不可用，请重新生成看板'}">导出整个 Excel</button>
             </div>
           </div>
           <div id="rawRules" hidden><div id="rawRuleList"></div><button type="button" id="rawClearAll">清除筛选和排序</button></div>
@@ -2231,7 +2238,7 @@
   async function exportRawWorkbook(file,button){
     button.disabled=true;button.textContent='正在导出…';
     try{
-      if(DYNAMIC){const response=await apiRequest('workbook',{file:state.rawFile});downloadBlob(await response.blob(),file.name);showToast('已导出整个 Excel，包含全部 Sheet');return;}
+      if(DYNAMIC){const response=await apiRequest('workbook',{file:state.rawFile});downloadBlob(await response.blob(),file.name);showToast(file?.report_revision?'已导出全部数据表':'已导出整个 Excel，包含全部 Sheet');return;}
       const b64=RAW_BLOCKS[file?.workbook_key];
       if(!b64)throw new Error('整表文件不可用');
       // Yield before decoding so the loading state is painted. Chunking avoids
@@ -2246,7 +2253,7 @@
       }
       const blob=new Blob(chunks,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
       downloadBlob(blob,(file.name||'底表.xlsx').replace(/[\\/:*?\"<>|]/g,'_'));
-      showToast('已导出整个 Excel，包含全部 Sheet');
+      showToast(file?.report_revision?'已导出全部数据表':'已导出整个 Excel，包含全部 Sheet');
     }catch(error){showToast('整表导出失败：'+(error.message||'请重试'))}
     finally{button.disabled=false;button.textContent='导出整个 Excel'}
   }
