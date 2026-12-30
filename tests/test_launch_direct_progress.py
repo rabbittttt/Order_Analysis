@@ -253,8 +253,8 @@ class LaunchDirectProgressTests(unittest.TestCase):
                         "累计大定数量": totals, "累计小订转大定数量": MISSING_ROW})
                     chart = phase["page"]["sections"][0]["data"]
                     result = subprocess.run(
-                        [shutil.which("node"), "-e", runtime + "process.stdout.write(renderLaunch(JSON.parse(process.argv[1])));",
-                         json.dumps(chart, ensure_ascii=False)], check=True,
+                        [shutil.which("node"), "-", json.dumps(chart, ensure_ascii=False)], check=True,
+                        input=runtime + "process.stdout.write(renderLaunch(JSON.parse(process.argv[2])));",
                         capture_output=True, text=True, encoding="utf-8")
                     html = result.stdout
                     self.assertNotIn("data-launch-rate-summary=", html)
