@@ -119,6 +119,11 @@ def forecast_summary_database_path(directory):
     configured = os.getenv("FORECAST_SUMMARY_DB", "").strip()
     if configured:
         return (base / Path(configured).expanduser()).resolve()
+    # The workbench can mount shared files separately from its database directory.
+    from .data_paths import shared_data_root
+    app_data = os.getenv("PLANHUB_APP_DATA_DIR", "").strip()
+    if app_data and Path(directory).resolve() == (shared_data_root() / "订单汇总").resolve():
+        return Path(app_data).resolve().parent / "forecast" / "sales-summary.sqlite3"
     return base / "database" / "forecast" / "sales-summary.sqlite3"
 
 

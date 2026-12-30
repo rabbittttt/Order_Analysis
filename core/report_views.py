@@ -4,6 +4,7 @@ These views have no file backing. Raw rows, charts and downloads refer to exactl
 the same published report. Dates, option counts and ratios stay typed.
 """
 from collections import defaultdict
+import hashlib
 import json
 import math
 import re
@@ -398,26 +399,39 @@ def forecast_summary_view(conn, expected_version=None):
     if expected_version is not None and f"fs2:{contents_sha256}" != expected_version:
         raise ValueError("销量数据汇总已变更，等待下次刷新")
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-    meta_rows = conn.execute("SELECT name, headers, rows FROM _forecast_sheets ORDER BY rowid").fetchall()
+    meta_rows = conn.execute("SELECT name, headers, types, rows FROM _forecast_sheets ORDER BY rowid").fetchall()
     if not meta_rows:
         raise ValueError("销量汇总数据库缺少工作表目录")
     sheets = []
-    for name, headers_json, expected_rows in meta_rows:
+    # The publisher seals the ordered directory entries and stored rows as JSON lines.
+    # Check them during the existing read, never during the minute-by-minute scan.
+    digest = hashlib.sha256()
+
+    def include(record):
+        digest.update(json.dumps(record, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+        digest.update(b"\n")
+
+    for entry in meta_rows:
+        include(entry)
+        name, headers_json, _, expected_rows = entry
         if name not in tables or not isinstance(expected_rows, int) or expected_rows < 1:
             raise ValueError(f"销量汇总工作表目录无效：{name}")
         headers = json.loads(headers_json)
         if not isinstance(headers, list) or not headers:
             raise ValueError(f"销量汇总工作表表头无效：{name}")
         quoted = '"' + name.replace('"', '""') + '"'
-        fetched = conn.execute(f"SELECT * FROM {quoted} ORDER BY _excel_row").fetchall()
-        # _forecast_sheets.rows counts the header row plus all data rows.
-        if len(fetched) != expected_rows - 1:
-            raise ValueError(f"销量汇总数据不完整：{name}")
         data_rows = []
         row_types = []
-        for row in fetched:
+        for number, row in enumerate(conn.execute(f"SELECT * FROM {quoted} ORDER BY _excel_row"), 2):
+            if row[0] != number or len(row) != len(headers) + 2:
+                raise ValueError(f"销量汇总数据不完整：{name}")
+            include(row)
             types_raw = row[1]
             row_types.append(json.loads(types_raw) if types_raw else {})
             data_rows.append(tuple(row[2:]))
+        if len(data_rows) + 1 != expected_rows:
+            raise ValueError(f"销量汇总数据不完整：{name}")
         sheets.append(SummaryTable(name, headers, data_rows, row_types))
+    if digest.hexdigest() != contents_sha256:
+        raise ValueError("销量汇总数据与发布批次校验值不一致")
     return WorkbookView(sheets)

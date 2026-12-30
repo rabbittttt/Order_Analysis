@@ -266,7 +266,7 @@ class PublishedInputTests(TestCase):
         board = OptionFeeModule().build(store, Subject("b", "问界", "brand", "问界"))
         self.assertIsNotNone(board)
 
-    def _seed_forecast_summary(self, *, contents_sha256="c" * 64, user_version=2, row_count_override=None):
+    def _seed_forecast_summary(self, *, note="测试说明", user_version=2, row_count_override=None):
         import json
         summary_db = forecast_summary_database_path(self.src)
         summary_db.parent.mkdir(parents=True, exist_ok=True)
@@ -288,13 +288,21 @@ class PublishedInputTests(TestCase):
             conn.execute("INSERT INTO _forecast_sheets VALUES(?,?,?,?)",
                          ("车型基本信息", json.dumps(["代际名", "启用", "上市日期", "备注"], ensure_ascii=False), None,
                           3 if row_count_override is None else row_count_override))
-            conn.execute("INSERT INTO _forecast_edition VALUES(?,?,?,?,?)",
-                         (None, "sig-1", "{}", "d" * 64, contents_sha256))
-            conn.execute('INSERT INTO "说明与来源" VALUES(?,?,?,?)', (2, None, "口径", "测试说明"))
+            conn.execute('INSERT INTO "说明与来源" VALUES(?,?,?,?)', (2, None, "口径", note))
             conn.execute('INSERT INTO "车型基本信息" VALUES(?,?,?,?,?,?)',
                          (2, json.dumps({"1": "bool", "2": "datetime"}), "测试车型 A", 1, "2026-07-01T00:00:00", None))
             conn.execute('INSERT INTO "车型基本信息" VALUES(?,?,?,?,?,?)',
                          (3, json.dumps({"1": "bool", "2": "datetime"}), "测试车型 B", 0, "2026-07-01T14:30:00", 123.5))
+            import hashlib
+            records = []
+            for entry in conn.execute("SELECT * FROM _forecast_sheets ORDER BY rowid"):
+                records.append(entry)
+                records.extend(conn.execute(f'SELECT * FROM "{entry[0]}" ORDER BY _excel_row'))
+            payload = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
+            digest = hashlib.sha256(payload.encode()).hexdigest()
+            conn.execute("INSERT INTO _forecast_edition VALUES(?,?,?,?,?)",
+                         (None, "sig-1", "{}", "d" * 64, digest))
+            self.summary_version = "fs2:" + digest
             conn.commit()
         return summary_db
 
@@ -312,10 +320,10 @@ class PublishedInputTests(TestCase):
         chosen = {p.name: p for p in order_workbooks(self.src)}
         self.assertIsInstance(chosen[SALES_SUMMARY], PublishedReport)
         self.assertEqual(chosen[SALES_SUMMARY].database, summary_db)
-        self.assertEqual(chosen[SALES_SUMMARY].version, "fs2:" + "c" * 64)
+        self.assertEqual(chosen[SALES_SUMMARY].version, self.summary_version)
 
         sig = source_signature(self.src)
-        self.assertEqual(sig["database_versions"][SALES_SUMMARY], "fs2:" + "c" * 64)
+        self.assertEqual(sig["database_versions"][SALES_SUMMARY], self.summary_version)
         frozen = self.root / "frozen"
         frozen.mkdir()
         copy_stable_inputs(self.src, frozen, sig)
@@ -338,7 +346,7 @@ class PublishedInputTests(TestCase):
             self.assertIn(SALES_SUMMARY, names)
             idx = names.index(SALES_SUMMARY)
             entry = files[idx]
-            self.assertEqual(entry["report_revision"], "fs2:" + "c" * 64)
+            self.assertEqual(entry["report_revision"], self.summary_version)
             self.assertEqual([s["name"] for s in entry["sheets"]], ["说明与来源", "车型基本信息"])
 
             params = {"dataset": catalog_data["dataset_id"], "file": idx, "sheet": 1}
@@ -366,12 +374,19 @@ class PublishedInputTests(TestCase):
         self.assertEqual(refresh_key(sig), refresh_key(source_signature(self.src)))
 
         frozen_inputs = order_workbooks(frozen, frozen=True, signature=sig)
-        self._seed_forecast_summary(contents_sha256="e" * 64)
+        self._seed_forecast_summary(note="第二版")
         self.assertNotEqual(refresh_key(sig), refresh_key(source_signature(self.src)))
         with self.assertRaises(SalesSummaryRefreshing):
             verify_sales_summary(sig)
         with self.assertRaises(SourceError):
             WorkbookStore(frozen).load(paths=frozen_inputs)
+
+    def test_summary_rejects_modified_values_even_with_unchanged_row_counts(self):
+        db = self._seed_forecast_summary()
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute('UPDATE "车型基本信息" SET "备注"=77 WHERE _excel_row=3')
+        with self.assertRaisesRegex(SourceError, "校验值"):
+            WorkbookStore(self.src).load()
 
     def test_sales_summary_fallback_and_fail_closed(self):
         from core.data_paths import SALES_SUMMARY

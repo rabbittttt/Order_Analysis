@@ -13,6 +13,21 @@ from core.data_paths import orders_input_directory, shared_data_root
 
 
 class SharedDataPathsTests(TestCase):
+    def test_summary_uses_portal_database_root_only_for_portal_inputs(self):
+        from core.order_source import forecast_summary_database_path
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            shared = root / "network" / "shared"
+            database = root / "persistent" / "data"
+            with patch.dict(os.environ, SHARED_DATA_ROOT=str(shared), FORECAST_SUMMARY_DB="",
+                            PLANHUB_APP_DATA_DIR=str(database / "orderiq")):
+                self.assertEqual(forecast_summary_database_path(shared / "订单汇总"),
+                                 database / "forecast" / "sales-summary.sqlite3")
+                self.assertEqual(forecast_summary_database_path(root / "isolated/shared/订单汇总"),
+                                 root / "isolated/database/forecast/sales-summary.sqlite3")
+                os.environ["FORECAST_SUMMARY_DB"] = str(root / "override.sqlite3")
+                self.assertEqual(forecast_summary_database_path(shared / "订单汇总"), root / "override.sqlite3")
+
     def test_standalone_entrypoints_share_the_repository_root(self):
         from core.data_paths import PROJECT_ROOT
         self.assertEqual(PROJECT_ROOT, Path(__file__).resolve().parents[1])
