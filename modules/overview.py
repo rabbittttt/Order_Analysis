@@ -331,6 +331,59 @@ def _continuous_trend(chart, grain):
     return result
 
 
+def _retained_counts(row, dimension, total):
+    options = row["structures"].get(dimension, [])
+    counts = {}
+    for option in options:
+        label, count = option["label"], option.get("count")
+        if (not label or label in counts or option.get("ambiguous")
+                or count is None or not math.isfinite(count) or count < 0
+                or option.get("base_count") not in (None, total)):
+            return None
+        counts[label] = count
+    return counts if counts and sum(counts.values()) == total else None
+
+
+def _monthly_retained_rows(store, subject, sheet, rows, dimension):
+    """Recover missing shares without changing cached data or the monthly KPI."""
+    result = rows.copy()
+    strict = daily = None
+    for period, row in rows.items():
+        total = _metric_value(row["metrics"], "留存大定", "净大定")
+        options = row["structures"].get(dimension, [])
+        month = _calendar_start(period, "month")
+        if not month or total <= 0 or any(o["share"] > 0 for o in options):
+            continue
+        if strict is None:
+            strict = parse_metric_sheet(sheet, strict_options=True)
+        counts = _retained_counts(strict[period], dimension, total)
+        if counts is None:
+            if daily is None:
+                found = store.find_subject_sheet("大定选配比例", subject.name, "day")
+                daily = parse_metric_sheet(found[1], strict_options=True) if found else {}
+            counts = {}
+            for label, detail in daily.items():
+                day = _calendar_start(label, "day")
+                if not day or day.replace(day=1) != month:
+                    continue
+                value = _metric_value(detail["metrics"], "留存大定", "净大定", default=None)
+                if value == 0:
+                    continue
+                parts = _retained_counts(detail, dimension, value)
+                if not parts:
+                    counts.clear()
+                    break
+                for name, count in parts.items():
+                    counts[name] = counts.get(name, 0) + count
+        if sum(counts.values()) != total:
+            LOGGER.warning("%s %s 留存大定缺少%s占比，数量无法核对，月表维度=%s",
+                           subject.name, period, dimension, list(strict[period]["structures"]))
+            continue
+        shares = [{"label": name, "share": count / total} for name, count in counts.items()]
+        result[period] = {**row, "structures": {**row["structures"], dimension: shares}}
+    return result
+
+
 def _detail_trend(order_data, dimension, metrics):
     periods, totals, shares_by_option = [], [], {}
     for period, row in order_data.items():
@@ -848,7 +901,9 @@ class OverviewModule:
                 trend_data, member_sources = _aggregate_order_trend(store, members, grain, order_chart_data, order_data)
                 sources.extend(member_sources)
             elif not order_chart:
-                trend_data = _detail_trend(order_data, dimension, ("留存大定", "净大定"))
+                trend_rows = (_monthly_retained_rows(store, subject, order_sheet, order_data, dimension)
+                              if grain == "month" and order_found else order_data)
+                trend_data = _detail_trend(trend_rows, dimension, ("留存大定", "净大定"))
             elif power_breakdown:
                 # Legacy chart blocks have series names but no dimension field.
                 power_names = {"增程", "纯电", "增程式", "纯电动", "混动", "插混", "插电混动", "燃油"}

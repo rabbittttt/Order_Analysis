@@ -521,6 +521,52 @@ class SubjectParsingTests(unittest.TestCase):
                     self.assertEqual(s["data"]["totals"], [10, 0, 20])
                     self.assertEqual(s["data"]["series"][0]["values"], [1, 0, 1])
 
+    def test_monthly_published_counts_without_shares_restore_retained_stack(self):
+        name = "智界 R7 2027款"
+        store = WorkbookStore(Path("."))
+        book = Workbook()
+        sheet = book.active
+        sheet.title = name + "by月"
+        options = [{"label": label, "share": None, "count": count, "base_count": 519}
+                   for label, count in (("Max", 219), ("Ultra", 300))]
+        sheet.mix_data = {"26-09": {"metrics": {"留存大定": 519}, "structures": {"版本": options}}}
+        store.items = [WorkbookItem(Path("大定选配比例.xlsx"), book)]
+        view = OverviewModule().build(store, Subject("g", name, "generation", "智界")).views["month"]
+        data = view["pages"]["26-09"]["sections"][0]["data"]
+        self.assertEqual(data["series"], [
+            {"name": "Max", "values": [219 / 519]}, {"name": "Ultra", "values": [300 / 519]},
+        ])
+        self.assertEqual(parse_metric_sheet(sheet)["26-09"]["structures"], {})
+        self.assertIsNone(options[0]["share"])
+
+    def test_monthly_retained_stack_recovers_only_reconciled_counts(self):
+        name = "智界 R7 2027款"
+        store = WorkbookStore(Path("."))
+        book = Workbook()
+        sheet = book.active
+        sheet.title = name + "by月"
+        sheet.append(["指标", "统计类型", "分类", "26-09", "26-10", "26-11", "26-12"])
+        sheet.append(["留存大定", "数量", "数量", 519, 1931, 1396, 1169])
+        sheet.append(["版本", "数量", "Max", 219, None, 396, 169])
+        sheet.append(["版本", "数量", "Ultra", 300, None, 999, 1000])
+        sheet.append(["版本", "占比", "Max", None, None, None, .6])
+        sheet.append(["版本", "占比", "Ultra", None, None, None, .4])
+        daily = book.create_sheet(name + "by天")
+        daily.append(["指标", "统计类型", "分类", "2026-10-01", "2026-10-02"])
+        daily.append(["净大定", "数量", "数量", 931, 1000])
+        daily.append(["版本", "数量", "Max", 900, 31])
+        daily.append(["版本", "数量", "Ultra", 31, 969])
+        store.items = [WorkbookItem(Path("大定选配比例.xlsx"), book)]
+        with self.assertLogs("modules.overview", level="WARNING") as logs:
+            view = OverviewModule().build(store, Subject("g", name, "generation", "智界")).views["month"]
+        self.assertIn("26-11", " ".join(logs.output))
+        data = view["pages"]["26-09"]["sections"][0]["data"]
+        self.assertEqual(data["totals"], [519, 1931, 1396, 1169])
+        self.assertEqual(data["series"], [
+            {"name": "Max", "values": [219 / 519, 931 / 1931, 0, .6]},
+            {"name": "Ultra", "values": [300 / 519, 1000 / 1931, 0, .4]},
+        ])
+
     def test_retained_trend_uses_own_detail_when_chart_block_is_missing(self):
         name = "智界 V9 2026款"
         store = WorkbookStore(Path("."))
